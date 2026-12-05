@@ -1,0 +1,28 @@
+# Example systemd *user* unit for the Puls agent. Nothing here is installed automatically.
+#
+#   mkdir -p ~/.config/systemd/user ~/.config/puls
+#   cp deploy/puls-agent.service ~/.config/systemd/user/
+#   install -m 600 /dev/null ~/.config/puls/agent.env      # then put PULS_TOKEN=... inside
+#   cp puls.example.toml ~/.config/puls/puls.toml          # set [agent].server_url
+#   systemctl --user daemon-reload && systemctl --user enable --now puls-agent
+#   journalctl --user -u puls-agent -f
+#
+# Adjust ExecStart to where you installed the binary (cargo install --path crates/puls-agent
+# puts it in ~/.cargo/bin).
+
+[Unit]
+Description=Puls metrics agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/puls-agent --config %h/.config/puls/puls.toml
+EnvironmentFile=-%h/.config/puls/agent.env
+Restart=on-failure
+RestartSec=5
+# Light hardening that works in user units without extra privileges
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
