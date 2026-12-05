@@ -1,0 +1,34 @@
+[package]
+name = "puls-server"
+description = "Puls server: ingest API, history, alerts and web dashboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "puls_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "puls-server"
+path = "src/main.rs"
+
+[dependencies]
+puls-core = { path = "../puls-core" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tempfile = "3"
+puls-agent = { path = "../puls-agent" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"] }

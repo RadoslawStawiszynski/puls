@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Puls</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M1 12h5l3-8 5 16 3-8h6' fill='none' stroke='%2338bdf8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M1 12h5l3-8 5 16 3-8h6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Puls</span>
+    </div>
+    <div id="summary" class="summary"></div>
+    <div class="spacer"></div>
+    <label class="range">Range
+      <select id="range">
+        <option value="60">1 min</option>
+        <option value="300" selected>5 min</option>
+        <option value="900">15 min</option>
+        <option value="1800">30 min</option>
+      </select>
+    </label>
+    <button id="theme" class="btn" type="button" title="Toggle light/dark theme">Theme</button>
+    <span id="live" class="live" title="Connection to the server">connecting</span>
+  </header>
+  <div id="banner" class="banner hidden" role="alert"></div>
+  <main class="layout">
+    <nav id="hosts" class="hosts" aria-label="Hosts"></nav>
+    <section id="detail" class="detail" aria-live="polite"></section>
+  </main>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

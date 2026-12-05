@@ -1,0 +1,146 @@
+//! End-to-end: a real server on an ephemeral port and the real agent loop.
+
+use puls_core::alerts::{AlertRule, Metric, Op, Severity};
+use puls_core::config::{AgentConfig, ServerConfig};
+use puls_server::{app, store::Store, AppState};
+use serde_json::Value;
+use std::sync::Arc;
+
+const TOKEN: &str = "test-token-123";
+
+async fn start(rules: Vec<AlertRule>) -> String {
+    let store = Arc::new(Store::new(ServerConfig::default(), rules).unwrap());
+    let state = AppState { store, token: Arc::new(TOKEN.into()) };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
+    format!("http://{addr}")
+}
+
+fn agent_cfg(url: &str, token: &str) -> AgentConfig {
+    AgentConfig {
+        server_url: url.into(),
+        token: token.into(),
+        interval_secs: 1,
+        host_name: Some("e2e-host".into()),
+        top_processes: 5,
+    }
+}
+
+async fn get(url: &str) -> Value {
+    reqwest::get(url).await.unwrap().json().await.unwrap()
+}
+
+#[tokio::test]
+async fn agent_data_reaches_server_api_and_alerts_fire() {
+    let always_firing = AlertRule {
+        name: "always".into(),
+        metric: Metric::Cpu,
+        op: Op::Below,
+        threshold: 1000.0,
+        for_samples: 2,
+        severity: Severity::Critical,
+    };
+    let base = start(vec![always_firing]).await;
+
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(3), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 3);
+
+    let hosts = get(&format!("{base}/api/hosts")).await;
+    let h = &hosts["hosts"][0];
+    assert_eq!(h["name"], "e2e-host");
+    assert_eq!(h["online"], true);
+    assert_eq!(h["alert_count"], 1);
+    assert_eq!(h["worst"], "critical");
+
+    let detail = get(&format!("{base}/api/hosts/e2e-host")).await;
+    assert!(detail["latest"]["mem_total"].as_u64().unwrap() > 0);
+    assert!(!detail["latest"]["cpu_cores"].as_array().unwrap().is_empty());
+    assert!(detail["latest"]["procs"].as_array().unwrap().len() <= 5);
+
+    let hist = get(&format!("{base}/api/hosts/e2e-host/history")).await;
+    assert_eq!(hist["points"].as_array().unwrap().len(), 3);
+    assert_eq!(hist["stats"]["samples"], 3);
+
+    let alerts = get(&format!("{base}/api/alerts")).await;
+    assert_eq!(alerts["alerts"][0]["host"], "e2e-host");
+    assert_eq!(alerts["alerts"][0]["rule"], "always");
+
+    let rules = get(&format!("{base}/api/rules")).await;
+    assert_eq!(rules["rules"][0]["metric"], "cpu");
+}
+
+#[tokio::test]
+async fn wrong_token_is_rejected_and_nothing_is_stored() {
+    let base = start(vec![]).await;
+    let delivered = puls_agent::run(agent_cfg(&base, "nope"), Some(1), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 0);
+    let hosts = get(&format!("{base}/api/hosts")).await;
+    assert!(hosts["hosts"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rejects_bad_input_and_serves_dashboard() {
+    let base = start(vec![]).await;
+    let c = reqwest::Client::new();
+
+    // Missing auth
+    let r = c.post(format!("{base}/api/ingest")).json(&serde_json::json!({})).send().await.unwrap();
+    assert_eq!(r.status(), 401);
+
+    // Malformed JSON with valid auth
+    let r = c
+        .post(format!("{base}/api/ingest"))
+        .bearer_auth(TOKEN)
+        .header("content-type", "application/json")
+        .body("{not json")
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_client_error());
+
+    // Oversized body
+    let r = c
+        .post(format!("{base}/api/ingest"))
+        .bearer_auth(TOKEN)
+        .header("content-type", "application/json")
+        .body(vec![b' '; 600 * 1024])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 413);
+
+    // Unknown host
+    assert_eq!(reqwest::get(format!("{base}/api/hosts/ghost")).await.unwrap().status(), 404);
+
+    // Dashboard + assets + security headers
+    let r = reqwest::get(format!("{base}/")).await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'self'"));
+    assert!(r.text().await.unwrap().contains("<title>Puls</title>"));
+    assert_eq!(reqwest::get(format!("{base}/assets/app.js")).await.unwrap().status(), 200);
+    assert_eq!(reqwest::get(format!("{base}/healthz")).await.unwrap().text().await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn invalid_host_name_is_400() {
+    let base = start(vec![]).await;
+    let mut cfg = agent_cfg(&base, TOKEN);
+    cfg.host_name = Some("bad name".into()); // agent sanitises it, so build the payload by hand
+    let mut col = puls_core::Collector::new(1).unwrap();
+    let mut info = col.host_info(Some("bad/name"));
+    info.name = "bad/name".into();
+    let payload = puls_core::IngestPayload { host: info, snapshot: col.sample() };
+    let r = reqwest::Client::new()
+        .post(format!("{base}/api/ingest"))
+        .bearer_auth(TOKEN)
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+}
