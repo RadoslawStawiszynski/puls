@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Radosław Stawiszyński"]
+rust-version = "1.80"
+
+[profile.release]
+lto = "thin"
+strip = true

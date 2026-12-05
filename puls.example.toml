@@ -1,0 +1,53 @@
+# Puls example configuration. Every key is optional; defaults are shown.
+# Lookup order: --config PATH, ./puls.toml, ~/.config/puls/puls.toml.
+# The environment variable PULS_TOKEN overrides both token fields.
+
+[tui]
+refresh_ms = 1000      # 250 or more
+theme = "dark"         # dark | light | nord | mono
+history = 120          # samples kept for sparklines
+
+[agent]
+server_url = "http://127.0.0.1:8787"
+token = ""             # must equal [server].token (or set PULS_TOKEN)
+interval_secs = 2
+# host_name = "build-box"   # defaults to the system host name
+top_processes = 10
+
+[server]
+bind = "127.0.0.1:8787"     # loopback by default; see README security notes
+token = ""                  # required when bind is not loopback
+history_len = 900           # samples per host kept in memory (30 min at 2 s)
+# sqlite_path = "puls.db"   # enable persistence
+retention_hours = 24
+offline_after_secs = 15
+max_hosts = 256
+
+# Alert rules. If you define any [[alerts]], they replace the built-in defaults.
+# metric: cpu | memory | swap | disk | temperature | net_rx | net_tx (MiB/s)
+# op: above (default) | below; severity: warning (default) | critical
+# for_samples: the breach must hold for this many consecutive samples
+[[alerts]]
+name = "High CPU"
+metric = "cpu"
+threshold = 90
+for_samples = 5
+
+[[alerts]]
+name = "High memory"
+metric = "memory"
+threshold = 90
+for_samples = 3
+
+[[alerts]]
+name = "Disk almost full"
+metric = "disk"
+threshold = 95
+severity = "critical"
+
+[[alerts]]
+name = "High temperature"
+metric = "temperature"
+threshold = 85
+for_samples = 3
+severity = "critical"
