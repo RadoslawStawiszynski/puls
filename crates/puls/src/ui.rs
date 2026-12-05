@@ -84,8 +84,10 @@ fn gauge<'a>(app: &App, label: String, pct: f32, base: ratatui::style::Color) ->
 }
 
 fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
-    let rows = Layout::vertical([Constraint::Percentage(52), Constraint::Percentage(48)]).split(area);
-    let cols = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(rows[0]);
+    let rows =
+        Layout::vertical([Constraint::Percentage(52), Constraint::Percentage(48)]).split(area);
+    let cols =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(rows[0]);
     draw_cpu(f, app, cols[0]);
     draw_right(f, app, cols[1]);
     draw_processes(f, app, rows[1], false);
@@ -100,7 +102,10 @@ fn draw_cpu(f: &mut Frame, app: &App, area: Rect) {
     let parts = Layout::vertical([Constraint::Length(4), Constraint::Min(1)]).split(inner);
     let data: Vec<u64> = app.history.iter().map(|p| p.cpu.round() as u64).collect();
     f.render_widget(
-        Sparkline::default().data(&data).max(100).style(Style::default().fg(t.cpu)),
+        Sparkline::default()
+            .data(&data)
+            .max(100)
+            .style(Style::default().fg(t.cpu)),
         parts[0],
     );
     let Some(s) = &app.snap else { return };
@@ -108,7 +113,8 @@ fn draw_cpu(f: &mut Frame, app: &App, area: Rect) {
     let n = s.cpu_cores.len();
     let ncols = ((parts[1].width / 22).max(1) as usize).min(n.max(1));
     let nrows = n.div_ceil(ncols);
-    let col_rects = Layout::horizontal(vec![Constraint::Ratio(1, ncols as u32); ncols]).split(parts[1]);
+    let col_rects =
+        Layout::horizontal(vec![Constraint::Ratio(1, ncols as u32); ncols]).split(parts[1]);
     for (c, rect) in col_rects.iter().enumerate() {
         for r in 0..nrows.min(rect.height as usize) {
             let i = c * nrows + r;
@@ -116,7 +122,12 @@ fn draw_cpu(f: &mut Frame, app: &App, area: Rect) {
                 break;
             }
             let v = s.cpu_cores[i];
-            let cell = Rect { x: rect.x, y: rect.y + r as u16, width: rect.width.saturating_sub(1), height: 1 };
+            let cell = Rect {
+                x: rect.x,
+                y: rect.y + r as u16,
+                width: rect.width.saturating_sub(1),
+                height: 1,
+            };
             f.render_widget(gauge(app, format!("{i:>2} {v:>5.1}%"), v, t.cpu), cell);
         }
     }
@@ -141,21 +152,45 @@ fn draw_right(f: &mut Frame, app: &App, area: Rect) {
     .split(inner);
     let mp = s.mem_pct();
     f.render_widget(
-        gauge(app, format!("RAM  {} / {}  {:.0}%", fmt_bytes(s.mem_used), fmt_bytes(s.mem_total), mp), mp, t.mem),
+        gauge(
+            app,
+            format!(
+                "RAM  {} / {}  {:.0}%",
+                fmt_bytes(s.mem_used),
+                fmt_bytes(s.mem_total),
+                mp
+            ),
+            mp,
+            t.mem,
+        ),
         parts[0],
     );
     let sp = s.swap_pct();
     let swap_label = if s.swap_total == 0 {
         "Swap none".to_string()
     } else {
-        format!("Swap {} / {}  {:.0}%", fmt_bytes(s.swap_used), fmt_bytes(s.swap_total), sp)
+        format!(
+            "Swap {} / {}  {:.0}%",
+            fmt_bytes(s.swap_used),
+            fmt_bytes(s.swap_total),
+            sp
+        )
     };
     f.render_widget(gauge(app, swap_label, sp, t.mem), parts[1]);
     let rx: Vec<u64> = app.history.iter().map(|p| p.rx_bps as u64).collect();
     let tx: Vec<u64> = app.history.iter().map(|p| p.tx_bps as u64).collect();
     let net = |label: String, data: &[u64], color| {
-        let b = Block::default().borders(Borders::TOP).border_style(t.dim_style()).title(label).title_style(Style::default().fg(color));
-        (b, Sparkline::default().data(data).style(Style::default().fg(color)))
+        let b = Block::default()
+            .borders(Borders::TOP)
+            .border_style(t.dim_style())
+            .title(label)
+            .title_style(Style::default().fg(color));
+        (
+            b,
+            Sparkline::default()
+                .data(data)
+                .style(Style::default().fg(color)),
+        )
     };
     let (b1, s1) = net(format!("down {}", fmt_rate(s.net.rx_bps)), &rx, t.rx);
     let (b2, s2) = net(format!("up {}", fmt_rate(s.net.tx_bps)), &tx, t.tx);
@@ -163,11 +198,22 @@ fn draw_right(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(s2.block(b2), parts[4]);
     for (i, d) in s.disks.iter().take(4).enumerate() {
         let p = d.used_pct();
-        let r = Rect { x: parts[5].x, y: parts[5].y + i as u16, width: parts[5].width, height: 1 };
+        let r = Rect {
+            x: parts[5].x,
+            y: parts[5].y + i as u16,
+            width: parts[5].width,
+            height: 1,
+        };
         if r.y >= parts[5].y + parts[5].height {
             break;
         }
-        let label = format!("{:<12} {} / {}  {:.0}%", truncate(&d.mount, 12), fmt_bytes(d.used), fmt_bytes(d.total), p);
+        let label = format!(
+            "{:<12} {} / {}  {:.0}%",
+            truncate(&d.mount, 12),
+            fmt_bytes(d.used),
+            fmt_bytes(d.total),
+            p
+        );
         f.render_widget(gauge(app, label, p, t.good), r);
     }
     if parts[6].height > 0 {
@@ -175,9 +221,17 @@ fn draw_right(f: &mut Frame, app: &App, area: Rect) {
             "temperature: no sensors".to_string()
         } else {
             let mut v: Vec<_> = s.temps.iter().collect();
-            v.sort_by(|a, b| b.celsius.partial_cmp(&a.celsius).unwrap_or(std::cmp::Ordering::Equal));
+            v.sort_by(|a, b| {
+                b.celsius
+                    .partial_cmp(&a.celsius)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             "temp: ".to_string()
-                + &v.iter().take(3).map(|x| format!("{} {:.0}°C", truncate(&x.label, 14), x.celsius)).collect::<Vec<_>>().join("  ")
+                + &v.iter()
+                    .take(3)
+                    .map(|x| format!("{} {:.0}°C", truncate(&x.label, 14), x.celsius))
+                    .collect::<Vec<_>>()
+                    .join("  ")
         };
         f.render_widget(Paragraph::new(temps).style(t.dim_style()), parts[6]);
     }
@@ -195,12 +249,25 @@ fn draw_processes(f: &mut Frame, app: &App, area: Rect, full: bool) {
     let t = app.theme();
     let procs = app.visible_procs();
     let arrow = if app.reverse { "▲" } else { "▼" };
-    let mut title = format!(" Processes ({}) sort {} {} ", procs.len(), app.sort.label(), arrow);
+    let mut title = format!(
+        " Processes ({}) sort {} {} ",
+        procs.len(),
+        app.sort.label(),
+        arrow
+    );
     if app.filter_mode || !app.filter.is_empty() {
-        title += &format!("filter: {}{} ", app.filter, if app.filter_mode { "_" } else { "" });
+        title += &format!(
+            "filter: {}{} ",
+            app.filter,
+            if app.filter_mode { "_" } else { "" }
+        );
     }
     let hdr = |label: &str, k: SortKey| {
-        let st = if app.sort == k { t.title().add_modifier(Modifier::UNDERLINED) } else { t.title() };
+        let st = if app.sort == k {
+            t.title().add_modifier(Modifier::UNDERLINED)
+        } else {
+            t.title()
+        };
         Cell::from(label.to_string()).style(st)
     };
     let header = Row::new(vec![
@@ -261,8 +328,12 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
-    let v = Layout::new(Direction::Vertical, [Constraint::Length(h)]).flex(ratatui::layout::Flex::Center).split(area);
-    Layout::new(Direction::Horizontal, [Constraint::Length(w)]).flex(ratatui::layout::Flex::Center).split(v[0])[0]
+    let v = Layout::new(Direction::Vertical, [Constraint::Length(h)])
+        .flex(ratatui::layout::Flex::Center)
+        .split(area);
+    Layout::new(Direction::Horizontal, [Constraint::Length(w)])
+        .flex(ratatui::layout::Flex::Center)
+        .split(v[0])[0]
 }
 
 fn draw_help(f: &mut Frame, app: &App, area: Rect) {
@@ -272,22 +343,38 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
         ("q / Esc / Ctrl-C", "quit (Esc first clears the filter)"),
         ("Tab, 1, 2", "switch Overview / Processes"),
         ("Up Down PgUp PgDn", "move selection (Home/End: first/last)"),
-        ("c  m  p  n", "sort by CPU / memory / PID / name (press again: reverse)"),
+        (
+            "c  m  p  n",
+            "sort by CPU / memory / PID / name (press again: reverse)",
+        ),
         ("r", "reverse sort order"),
         ("/", "filter by name or PID (Enter apply, Esc clear)"),
-        ("k, Del, F9", "kill selected process (asks for confirmation)"),
+        (
+            "k, Del, F9",
+            "kill selected process (asks for confirmation)",
+        ),
         ("space", "pause / resume sampling"),
         ("t", "cycle theme: dark, light, nord, mono"),
         ("?", "this help"),
     ];
     let mut lines: Vec<Line> = rows
         .iter()
-        .map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<19}"), app.theme().title()), Span::raw(*d)]))
+        .map(|(k, d)| {
+            Line::from(vec![
+                Span::styled(format!(" {k:<19}"), app.theme().title()),
+                Span::raw(*d),
+            ])
+        })
         .collect();
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(" Alert rules come from puls.toml ([[alerts]]).", app.theme().dim_style())));
+    lines.push(Line::from(Span::styled(
+        " Alert rules come from puls.toml ([[alerts]]).",
+        app.theme().dim_style(),
+    )));
     f.render_widget(
-        Paragraph::new(lines).block(block(app, " Keyboard help ")).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block(app, " Keyboard help "))
+            .wrap(Wrap { trim: false }),
         r,
     );
 }
@@ -297,14 +384,19 @@ fn draw_kill(f: &mut Frame, app: &App, area: Rect, pid: u32, name: &str) {
     f.render_widget(Clear, r);
     let lines = vec![
         Line::from(""),
-        Line::from(Span::styled(format!(" Signal process {pid} ({})?", truncate(name, 30)), app.theme().alert(true))),
+        Line::from(Span::styled(
+            format!(" Signal process {pid} ({})?", truncate(name, 30)),
+            app.theme().alert(true),
+        )),
         Line::from(""),
         Line::from(" y / Enter   SIGTERM (ask it to exit)"),
         Line::from(" f           SIGKILL (force)"),
         Line::from(" n / Esc     cancel"),
     ];
     f.render_widget(
-        Paragraph::new(lines).alignment(Alignment::Left).block(block(app, " Confirm ")),
+        Paragraph::new(lines)
+            .alignment(Alignment::Left)
+            .block(block(app, " Confirm ")),
         r,
     );
 }
@@ -338,7 +430,17 @@ mod tests {
     fn overview_renders_key_sections() {
         let a = app();
         let out = render_to_string(&a, 120, 36);
-        for needle in ["PULS", "testhost", "CPU 37.0%", "RAM", "Swap", "Processes (4)", "firefox", "down", "no active alerts"] {
+        for needle in [
+            "PULS",
+            "testhost",
+            "CPU 37.0%",
+            "RAM",
+            "Swap",
+            "Processes (4)",
+            "firefox",
+            "down",
+            "no active alerts",
+        ] {
             assert!(out.contains(needle), "missing {needle:?} in:\n{out}");
         }
     }

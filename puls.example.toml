@@ -6,6 +6,7 @@
 refresh_ms = 1000      # 250 or more
 theme = "dark"         # dark | light | nord | mono
 history = 120          # samples kept for sparklines
+exclude_mounts = []    # hide disks mounted at/below these paths, e.g. ["/mnt/private"]
 
 [agent]
 server_url = "http://127.0.0.1:8787"
@@ -13,6 +14,7 @@ token = ""             # must equal [server].token (or set PULS_TOKEN)
 interval_secs = 2
 # host_name = "build-box"   # defaults to the system host name
 top_processes = 10
+exclude_mounts = []         # hide disks at/below these paths, e.g. ["/mnt/private"]
 
 [server]
 bind = "127.0.0.1:8787"     # loopback by default; see README security notes

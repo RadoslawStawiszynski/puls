@@ -97,7 +97,12 @@ impl App {
             return;
         }
         self.history.push(snap.to_point());
-        let need = self.rules.iter().map(|r| r.for_samples.max(1)).max().unwrap_or(1);
+        let need = self
+            .rules
+            .iter()
+            .map(|r| r.for_samples.max(1))
+            .max()
+            .unwrap_or(1);
         self.alerts = alerts::evaluate(&self.rules, &self.history.tail(need));
         self.snap = Some(snap);
     }
@@ -128,7 +133,10 @@ impl App {
             .collect();
         v.sort_by(|a, b| {
             let o = match self.sort {
-                SortKey::Cpu => b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal),
+                SortKey::Cpu => b
+                    .cpu
+                    .partial_cmp(&a.cpu)
+                    .unwrap_or(std::cmp::Ordering::Equal),
                 SortKey::Mem => b.mem.cmp(&a.mem),
                 SortKey::Pid => a.pid.cmp(&b.pid),
                 SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
@@ -192,10 +200,11 @@ impl App {
                 KeyCode::Backspace => {
                     self.filter.pop();
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    if self.filter.chars().count() < 64 {
-                        self.filter.push(c);
-                    }
+                KeyCode::Char(c)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && self.filter.chars().count() < 64 =>
+                {
+                    self.filter.push(c);
                 }
                 _ => {}
             }
@@ -258,7 +267,10 @@ impl App {
     fn on_dialog_key(&mut self, d: Dialog, key: KeyEvent) -> Action {
         match d {
             Dialog::Help => {
-                if matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | '?') | KeyCode::Enter | KeyCode::F(1)) {
+                if matches!(
+                    key.code,
+                    KeyCode::Esc | KeyCode::Char('q' | '?') | KeyCode::Enter | KeyCode::F(1)
+                ) {
                     self.dialog = None;
                 }
                 Action::None
@@ -266,11 +278,19 @@ impl App {
             Dialog::ConfirmKill { pid, name } => match key.code {
                 KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
                     self.dialog = None;
-                    Action::Kill { pid, name, force: false }
+                    Action::Kill {
+                        pid,
+                        name,
+                        force: false,
+                    }
                 }
                 KeyCode::Char('f' | 'F') => {
                     self.dialog = None;
-                    Action::Kill { pid, name, force: true }
+                    Action::Kill {
+                        pid,
+                        name,
+                        force: true,
+                    }
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
                     self.dialog = None;
@@ -296,7 +316,13 @@ pub mod tests {
     }
 
     pub fn proc(pid: u32, name: &str, cpu: f32, mem: u64) -> ProcInfo {
-        ProcInfo { pid, name: name.into(), cpu, mem, status: "Run".into() }
+        ProcInfo {
+            pid,
+            name: name.into(),
+            cpu,
+            mem,
+            status: "Run".into(),
+        }
     }
 
     pub fn demo_snapshot() -> Snapshot {
@@ -317,8 +343,16 @@ pub mod tests {
                 total: 500 << 30,
                 used: 200 << 30,
             }],
-            net: NetInfo { rx_bps: 2.0e6, tx_bps: 5.0e5, rx_total: 1, tx_total: 1 },
-            temps: vec![puls_core::model::TempInfo { label: "Package".into(), celsius: 54.0 }],
+            net: NetInfo {
+                rx_bps: 2.0e6,
+                tx_bps: 5.0e5,
+                rx_total: 1,
+                tx_total: 1,
+            },
+            temps: vec![puls_core::model::TempInfo {
+                label: "Package".into(),
+                celsius: 54.0,
+            }],
             procs: vec![
                 proc(10, "firefox", 40.0, 900),
                 proc(20, "Code", 25.0, 1500),
@@ -344,7 +378,12 @@ pub mod tests {
     #[test]
     fn sorts_by_cpu_then_toggles() {
         let mut a = app();
-        let names = |a: &App| a.visible_procs().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let names = |a: &App| {
+            a.visible_procs()
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(names(&a)[0], "firefox");
         a.on_key(key(KeyCode::Char('m')));
         assert_eq!(names(&a)[0], "Code");
@@ -403,19 +442,33 @@ pub mod tests {
     fn kill_requires_confirmation() {
         let mut a = app();
         assert_eq!(a.on_key(key(KeyCode::Char('k'))), Action::None);
-        assert_eq!(a.dialog, Some(Dialog::ConfirmKill { pid: 10, name: "firefox".into() }));
+        assert_eq!(
+            a.dialog,
+            Some(Dialog::ConfirmKill {
+                pid: 10,
+                name: "firefox".into()
+            })
+        );
         // Unrelated keys do nothing while the dialog is open.
         assert_eq!(a.on_key(key(KeyCode::Char('q'))), Action::None);
         assert!(a.dialog.is_none(), "q cancels the dialog");
         a.on_key(key(KeyCode::Char('k')));
         assert_eq!(
             a.on_key(key(KeyCode::Char('y'))),
-            Action::Kill { pid: 10, name: "firefox".into(), force: false }
+            Action::Kill {
+                pid: 10,
+                name: "firefox".into(),
+                force: false
+            }
         );
         a.on_key(key(KeyCode::Char('k')));
         assert_eq!(
             a.on_key(key(KeyCode::Char('f'))),
-            Action::Kill { pid: 10, name: "firefox".into(), force: true }
+            Action::Kill {
+                pid: 10,
+                name: "firefox".into(),
+                force: true
+            }
         );
         a.on_key(key(KeyCode::Char('k')));
         assert_eq!(a.on_key(key(KeyCode::Esc)), Action::None);

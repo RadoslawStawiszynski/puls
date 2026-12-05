@@ -4,6 +4,7 @@
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const POLL_MS = 2000;
+const pendingCharts = [];
 const state = { hosts: [], selected: null, rules: [], detail: null, history: null, fails: 0 };
 
 function h(tag, attrs, ...kids) {
@@ -40,9 +41,9 @@ const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValu
 // ---- charts ---------------------------------------------------------------
 
 /** series: [{name, color, values: number[]}], xs: timestamps (ms). opts: {max, fmt, thr} */
-function lineChart(series, xs, opts) {
-  const W = 400, H = 150, L = 38, R = 6, T = 8, B = 16;
-  const svg = s("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img" });
+function lineChart(series, xs, opts, W) {
+  const H = 150, L = 64, R = 6, T = 8, B = 16;
+  const svg = s("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img" });
   const all = series.flatMap((x) => x.values.filter((v) => v != null));
   let max = opts.max != null ? opts.max : Math.max(1, ...all) * 1.15;
   if (!(max > 0)) max = 1;
@@ -86,17 +87,23 @@ function chartCard(title, series, xs, opts, statsText) {
   if (statsText) head.append(h("span", { class: "stats", text: statsText }));
   const wrap = h("div", { class: "card" }, head);
   if (xs.length < 2) { wrap.append(h("div", { class: "meta", text: "collecting data..." })); return wrap; }
-  const svg = lineChart(series, xs, opts);
+  const holder = h("div", { class: "holder" });
   const tip = h("div", { class: "meta", text: " " });
-  svg.addEventListener("mousemove", (e) => {
-    const r = svg.getBoundingClientRect();
-    const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    const i = Math.min(xs.length - 1, Math.round(frac * (xs.length - 1)));
-    const time = new Date(xs[i]).toLocaleTimeString();
-    tip.textContent = time + "  " + series.map((x) => `${x.name} ${x.values[i] == null ? "n/a" : opts.fmt(x.values[i])}`).join("  ");
+  // Drawn after layout so the viewBox matches the real pixel width (crisp text).
+  pendingCharts.push(() => {
+    const W = Math.max(240, Math.floor(holder.clientWidth || 340));
+    const svg = lineChart(series, xs, opts, W);
+    svg.addEventListener("mousemove", (e) => {
+      const r = svg.getBoundingClientRect();
+      const L = 64, R = 6;
+      const frac = Math.min(1, Math.max(0, ((e.clientX - r.left) * (W / r.width) - L) / (W - L - R)));
+      const i = Math.min(xs.length - 1, Math.round(frac * (xs.length - 1)));
+      tip.textContent = new Date(xs[i]).toLocaleTimeString() + "  " + series.map((x) => `${x.name} ${x.values[i] == null ? "n/a" : opts.fmt(x.values[i])}`).join("  ");
+    });
+    svg.addEventListener("mouseleave", () => { tip.textContent = " "; });
+    holder.replaceChildren(svg);
   });
-  svg.addEventListener("mouseleave", () => { tip.textContent = " "; });
-  wrap.append(svg, tip);
+  wrap.append(holder, tip);
   return wrap;
 }
 
@@ -153,6 +160,12 @@ function tile(label, valueText, pct, color, sev, sub, thr) {
 }
 
 function renderDetail() {
+  pendingCharts.length = 0;
+  renderDetailInner();
+  for (const draw of pendingCharts) draw();
+}
+
+function renderDetailInner() {
   const root = document.getElementById("detail");
   root.replaceChildren();
   const d = state.detail, hist = state.history;
@@ -250,6 +263,8 @@ document.getElementById("theme").addEventListener("click", () => {
 });
 document.getElementById("range").addEventListener("change", renderDetail);
 window.addEventListener("hashchange", tick);
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderDetail, 150); });
 (function initTheme() {
   let t = null;
   try { t = localStorage.getItem("puls-theme"); } catch (_) {}

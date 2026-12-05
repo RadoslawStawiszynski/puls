@@ -55,7 +55,10 @@ async fn main() -> Result<()> {
     }
 
     let store = Arc::new(Store::new(cfg.server.clone(), cfg.alerts.clone())?);
-    let state = AppState { store, token: Arc::new(cfg.server.token.clone()) };
+    let state = AppState {
+        store,
+        token: Arc::new(cfg.server.token.clone()),
+    };
     let listener = tokio::net::TcpListener::bind(&cfg.server.bind)
         .await
         .with_context(|| format!("cannot bind {}", cfg.server.bind))?;

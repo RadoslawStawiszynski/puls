@@ -53,15 +53,24 @@ async fn security_headers(mut res: Response) -> Response {
             "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
         ),
     );
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     res
 }
 
 fn asset(ct: &'static str, body: &'static str) -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "no-cache")],
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
         body,
     )
 }
@@ -87,10 +96,16 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (code, msg) = match self {
-            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid or missing token".to_string()),
+            ApiError::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "invalid or missing token".to_string(),
+            ),
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
-            ApiError::TooManyHosts => (StatusCode::SERVICE_UNAVAILABLE, "host limit reached".to_string()),
+            ApiError::TooManyHosts => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "host limit reached".to_string(),
+            ),
         };
         (code, Json(serde_json::json!({ "error": msg }))).into_response()
     }
@@ -120,7 +135,8 @@ fn authorized(state: &AppState, headers: &HeaderMap) -> bool {
 pub fn valid_host_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 64
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 fn validate(p: &IngestPayload) -> Result<(), ApiError> {
@@ -129,7 +145,8 @@ fn validate(p: &IngestPayload) -> Result<(), ApiError> {
         return bad("host.name must be 1-64 chars of [A-Za-z0-9._-]");
     }
     let s = &p.snapshot;
-    if s.cpu_cores.len() > 1024 || s.disks.len() > 64 || s.temps.len() > 256 || s.procs.len() > 200 {
+    if s.cpu_cores.len() > 1024 || s.disks.len() > 64 || s.temps.len() > 256 || s.procs.len() > 200
+    {
         return bad("snapshot lists too long");
     }
     if p.host.os.len() > 256 || p.host.kernel.len() > 256 || p.host.cpu_brand.len() > 256 {
@@ -167,7 +184,9 @@ struct HostsResponse {
 }
 
 async fn hosts(State(st): State<AppState>) -> Json<HostsResponse> {
-    Json(HostsResponse { hosts: st.store.summaries() })
+    Json(HostsResponse {
+        hosts: st.store.summaries(),
+    })
 }
 
 async fn host_detail(
@@ -209,7 +228,9 @@ struct AlertsResponse {
 }
 
 async fn alerts(State(st): State<AppState>) -> Json<AlertsResponse> {
-    Json(AlertsResponse { alerts: st.store.all_alerts() })
+    Json(AlertsResponse {
+        alerts: st.store.all_alerts(),
+    })
 }
 
 async fn rules(State(st): State<AppState>) -> Json<serde_json::Value> {
@@ -218,7 +239,8 @@ async fn rules(State(st): State<AppState>) -> Json<serde_json::Value> {
 
 /// True for loopback socket addresses such as `127.0.0.1:8787` or `[::1]:8787`.
 pub fn is_loopback_addr(addr: &str) -> bool {
-    addr.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback())
+    addr.parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback())
 }
 
 #[cfg(test)]

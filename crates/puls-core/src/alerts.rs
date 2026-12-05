@@ -83,8 +83,20 @@ pub fn default_rules() -> Vec<AlertRule> {
     vec![
         r("High CPU", Metric::Cpu, 90.0, 5, Severity::Warning),
         r("High memory", Metric::Memory, 90.0, 3, Severity::Warning),
-        r("Disk almost full", Metric::Disk, 95.0, 1, Severity::Critical),
-        r("High temperature", Metric::Temperature, 85.0, 3, Severity::Critical),
+        r(
+            "Disk almost full",
+            Metric::Disk,
+            95.0,
+            1,
+            Severity::Critical,
+        ),
+        r(
+            "High temperature",
+            Metric::Temperature,
+            85.0,
+            3,
+            Severity::Critical,
+        ),
     ]
 }
 
@@ -211,8 +223,14 @@ mod tests {
     fn sustained_rule_needs_whole_window() {
         let rules = [cpu_rule(3)];
         assert!(evaluate(&rules, &[pt(95.0), pt(10.0), pt(95.0)]).is_empty());
-        assert!(evaluate(&rules, &[pt(95.0), pt(95.0)]).is_empty(), "too few samples");
-        assert_eq!(evaluate(&rules, &[pt(10.0), pt(95.0), pt(96.0), pt(97.0)]).len(), 1);
+        assert!(
+            evaluate(&rules, &[pt(95.0), pt(95.0)]).is_empty(),
+            "too few samples"
+        );
+        assert_eq!(
+            evaluate(&rules, &[pt(10.0), pt(95.0), pt(96.0), pt(97.0)]).len(),
+            1
+        );
     }
 
     #[test]
@@ -238,7 +256,7 @@ mod tests {
             for_samples: 1,
             severity: Severity::Critical,
         };
-        assert!(evaluate(&[r.clone()], &[pt(1.0)]).is_empty());
+        assert!(evaluate(std::slice::from_ref(&r), &[pt(1.0)]).is_empty());
         let mut hot = pt(1.0);
         hot.temp = Some(70.0);
         assert_eq!(evaluate(&[r], &[hot]).len(), 1);

@@ -12,7 +12,13 @@ pub fn sanitize_host_name(raw: &str) -> String {
     let s: String = raw
         .chars()
         .take(64)
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     if s.is_empty() {
         "unknown".into()
@@ -56,6 +62,7 @@ pub async fn run(
     stop: impl Future<Output = ()>,
 ) -> Result<u64> {
     let mut collector = Collector::new(cfg.top_processes)?;
+    collector.set_exclude_mounts(cfg.exclude_mounts.clone());
     let host = {
         let mut h = collector.host_info(cfg.host_name.as_deref());
         h.name = sanitize_host_name(&h.name);
@@ -70,14 +77,21 @@ pub async fn run(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tokio::pin!(stop);
 
-    tracing::info!("reporting as '{}' to {url} every {}s", host.name, cfg.interval_secs.max(1));
+    tracing::info!(
+        "reporting as '{}' to {url} every {}s",
+        host.name,
+        cfg.interval_secs.max(1)
+    );
     let (mut delivered, mut attempts, mut failing) = (0u64, 0u64, false);
     loop {
         tokio::select! {
             _ = &mut stop => break,
             _ = tick.tick() => {}
         }
-        let payload = IngestPayload { host: host.clone(), snapshot: collector.sample() };
+        let payload = IngestPayload {
+            host: host.clone(),
+            snapshot: collector.sample(),
+        };
         attempts += 1;
         match push(&client, &url, &cfg.token, &payload).await {
             Ok(()) => {

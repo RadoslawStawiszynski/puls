@@ -10,7 +10,10 @@ const TOKEN: &str = "test-token-123";
 
 async fn start(rules: Vec<AlertRule>) -> String {
     let store = Arc::new(Store::new(ServerConfig::default(), rules).unwrap());
-    let state = AppState { store, token: Arc::new(TOKEN.into()) };
+    let state = AppState {
+        store,
+        token: Arc::new(TOKEN.into()),
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
@@ -24,6 +27,7 @@ fn agent_cfg(url: &str, token: &str) -> AgentConfig {
         interval_secs: 1,
         host_name: Some("e2e-host".into()),
         top_processes: 5,
+        exclude_mounts: vec![],
     }
 }
 
@@ -89,7 +93,12 @@ async fn rejects_bad_input_and_serves_dashboard() {
     let c = reqwest::Client::new();
 
     // Missing auth
-    let r = c.post(format!("{base}/api/ingest")).json(&serde_json::json!({})).send().await.unwrap();
+    let r = c
+        .post(format!("{base}/api/ingest"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 401);
 
     // Malformed JSON with valid auth
@@ -115,15 +124,38 @@ async fn rejects_bad_input_and_serves_dashboard() {
     assert_eq!(r.status(), 413);
 
     // Unknown host
-    assert_eq!(reqwest::get(format!("{base}/api/hosts/ghost")).await.unwrap().status(), 404);
+    assert_eq!(
+        reqwest::get(format!("{base}/api/hosts/ghost"))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
 
     // Dashboard + assets + security headers
     let r = reqwest::get(format!("{base}/")).await.unwrap();
     assert_eq!(r.status(), 200);
-    assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'self'"));
+    assert!(r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("default-src 'self'"));
     assert!(r.text().await.unwrap().contains("<title>Puls</title>"));
-    assert_eq!(reqwest::get(format!("{base}/assets/app.js")).await.unwrap().status(), 200);
-    assert_eq!(reqwest::get(format!("{base}/healthz")).await.unwrap().text().await.unwrap(), "ok");
+    assert_eq!(
+        reqwest::get(format!("{base}/assets/app.js"))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        reqwest::get(format!("{base}/healthz"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "ok"
+    );
 }
 
 #[tokio::test]
@@ -134,7 +166,10 @@ async fn invalid_host_name_is_400() {
     let mut col = puls_core::Collector::new(1).unwrap();
     let mut info = col.host_info(Some("bad/name"));
     info.name = "bad/name".into();
-    let payload = puls_core::IngestPayload { host: info, snapshot: col.sample() };
+    let payload = puls_core::IngestPayload {
+        host: info,
+        snapshot: col.sample(),
+    };
     let r = reqwest::Client::new()
         .post(format!("{base}/api/ingest"))
         .bearer_auth(TOKEN)

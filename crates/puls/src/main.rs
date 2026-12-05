@@ -50,11 +50,17 @@ fn main() -> Result<()> {
     let refresh = Duration::from_millis(cli.refresh.unwrap_or(cfg.tui.refresh_ms).max(250));
 
     let mut collector = Collector::new(usize::MAX)?;
+    collector.set_exclude_mounts(cfg.tui.exclude_mounts.clone());
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&collector.sample())?);
         return Ok(());
     }
-    let mut app = App::new(collector.host_info(None), cfg.alerts.clone(), cfg.tui.history, theme);
+    let mut app = App::new(
+        collector.host_info(None),
+        cfg.alerts.clone(),
+        cfg.tui.history,
+        theme,
+    );
     app.push(collector.sample());
 
     if let Some(size) = cli.render_text {
@@ -99,7 +105,9 @@ fn run(
                         if collector.kill(pid, force) {
                             app.set_status(format!("sent {sig} to {pid} ({name})"));
                         } else {
-                            app.set_status(format!("could not signal {pid} ({name}): gone or permission denied"));
+                            app.set_status(format!(
+                                "could not signal {pid} ({name}): gone or permission denied"
+                            ));
                         }
                     }
                     Action::None => {}

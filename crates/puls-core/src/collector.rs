@@ -9,9 +9,35 @@ use sysinfo::{
 
 /// Pseudo filesystems that are noise on a disk gauge.
 const SKIP_FS: &[&str] = &[
-    "tmpfs", "devtmpfs", "squashfs", "overlay", "proc", "sysfs", "cgroup", "cgroup2", "efivarfs",
-    "ramfs", "devpts", "fuse.portal", "fuse.gvfsd-fuse",
+    "tmpfs",
+    "devtmpfs",
+    "squashfs",
+    "overlay",
+    "proc",
+    "sysfs",
+    "cgroup",
+    "cgroup2",
+    "efivarfs",
+    "ramfs",
+    "devpts",
+    "fuse.portal",
+    "fuse.gvfsd-fuse",
 ];
+
+/// Only what we display; skipping per-thread tasks cuts refresh cost by an order
+/// of magnitude on busy Linux machines (and avoids listing threads as processes).
+fn proc_kind() -> ProcessRefreshKind {
+    ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .without_tasks()
+}
+
+/// True if `mount` equals or lies below any of the `prefixes` (component-wise).
+pub fn is_excluded(mount: &str, prefixes: &[String]) -> bool {
+    let m = std::path::Path::new(mount);
+    prefixes.iter().any(|p| !p.is_empty() && m.starts_with(p))
+}
 
 /// Stateful collector. Call [`Collector::sample`] periodically; CPU and network
 /// rates are computed from the delta between consecutive calls.
@@ -23,6 +49,7 @@ pub struct Collector {
     comps: Option<Components>,
     last: Instant,
     top_n: usize,
+    exclude_mounts: Vec<String>,
 }
 
 impl Collector {
@@ -32,11 +59,7 @@ impl Collector {
         let mut sys = System::new()?;
         sys.refresh_cpu_usage();
         sys.refresh_memory_specifics(MemoryRefreshKind::everything());
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::everything(),
-        );
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, proc_kind());
         let mut c = Self {
             sys,
             disks: Disks::new_with_refreshed_list().ok(),
@@ -44,10 +67,17 @@ impl Collector {
             comps: Components::new_with_refreshed_list().ok(),
             last: Instant::now(),
             top_n,
+            exclude_mounts: Vec::new(),
         };
         std::thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL);
         c.last = Instant::now() - MINIMUM_CPU_UPDATE_INTERVAL;
         Ok(c)
+    }
+
+    /// Hides disks whose mount point starts with one of these prefixes
+    /// (e.g. `/home`, `/mnt/backup`). Matches whole path components.
+    pub fn set_exclude_mounts(&mut self, prefixes: Vec<String>) {
+        self.exclude_mounts = prefixes;
     }
 
     /// Static host info.
@@ -62,7 +92,10 @@ impl Collector {
                 .or_else(|_| System::name())
                 .unwrap_or_else(|_| "unknown".into()),
             kernel: System::kernel_version().unwrap_or_default(),
-            cpu_brand: cpus.first().map(|c| c.brand().trim().to_owned()).unwrap_or_default(),
+            cpu_brand: cpus
+                .first()
+                .map(|c| c.brand().trim().to_owned())
+                .unwrap_or_default(),
             cpu_count: cpus.len(),
         }
     }
@@ -74,12 +107,10 @@ impl Collector {
         self.last = now;
 
         self.sys.refresh_cpu_usage();
-        self.sys.refresh_memory_specifics(MemoryRefreshKind::everything());
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::everything(),
-        );
+        self.sys
+            .refresh_memory_specifics(MemoryRefreshKind::everything());
+        self.sys
+            .refresh_processes_specifics(ProcessesToUpdate::All, true, proc_kind());
         if let Some(d) = self.disks.as_mut() {
             d.refresh(true);
         }
@@ -110,6 +141,9 @@ impl Collector {
                 continue;
             }
             let mount = d.mount_point().to_string_lossy().to_string();
+            if is_excluded(&mount, &self.exclude_mounts) {
+                continue;
+            }
             let name = d.name().to_string_lossy().to_string();
             // Bind mounts show the same device many times; keep the first.
             if disks.iter().any(|x| x.name == name && x.total == total) {
@@ -129,10 +163,12 @@ impl Collector {
             .iter()
             .flat_map(|c| c.iter())
             .filter_map(|c| {
-                c.temperature().filter(|t| t.is_finite() && *t > 0.0).map(|t| TempInfo {
-                    label: c.label().to_owned(),
-                    celsius: t,
-                })
+                c.temperature()
+                    .filter(|t| t.is_finite() && *t > 0.0)
+                    .map(|t| TempInfo {
+                        label: c.label().to_owned(),
+                        celsius: t,
+                    })
             })
             .collect();
 
@@ -156,7 +192,11 @@ impl Collector {
         });
         procs.truncate(self.top_n);
 
-        let la = System::load_average().unwrap_or(sysinfo::LoadAvg { one: 0.0, five: 0.0, fifteen: 0.0 });
+        let la = System::load_average().unwrap_or(sysinfo::LoadAvg {
+            one: 0.0,
+            five: 0.0,
+            fifteen: 0.0,
+        });
         Snapshot {
             ts_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -213,6 +253,17 @@ mod tests {
     }
 
     #[test]
+    fn mount_exclusion_matches_components() {
+        let ex = vec!["/home".to_string(), "/mnt/backup".to_string()];
+        assert!(is_excluded("/home", &ex));
+        assert!(is_excluded("/home/user/Drive", &ex));
+        assert!(is_excluded("/mnt/backup/x", &ex));
+        assert!(!is_excluded("/homework", &ex));
+        assert!(!is_excluded("/", &ex));
+        assert!(!is_excluded("/anything", &[]));
+    }
+
+    #[test]
     fn kill_unknown_pid_is_false() {
         let c = Collector::new(1).unwrap();
         assert!(!c.kill(u32::MAX - 1, false));
@@ -220,7 +271,10 @@ mod tests {
 
     #[test]
     fn can_terminate_own_child_process() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let mut c = Collector::new(1).unwrap();
         c.sample();

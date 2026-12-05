@@ -23,11 +23,18 @@ pub struct TuiConfig {
     pub theme: String,
     /// Samples kept for sparklines.
     pub history: usize,
+    /// Hide disks mounted at or below these paths.
+    pub exclude_mounts: Vec<String>,
 }
 
 impl Default for TuiConfig {
     fn default() -> Self {
-        Self { refresh_ms: 1000, theme: "dark".into(), history: 120 }
+        Self {
+            refresh_ms: 1000,
+            theme: "dark".into(),
+            history: 120,
+            exclude_mounts: Vec::new(),
+        }
     }
 }
 
@@ -44,6 +51,8 @@ pub struct AgentConfig {
     pub host_name: Option<String>,
     /// How many top processes (by CPU) to send per sample.
     pub top_processes: usize,
+    /// Hide disks mounted at or below these paths (privacy / noise).
+    pub exclude_mounts: Vec<String>,
 }
 
 impl Default for AgentConfig {
@@ -54,6 +63,7 @@ impl Default for AgentConfig {
             interval_secs: 2,
             host_name: None,
             top_processes: 10,
+            exclude_mounts: Vec::new(),
         }
     }
 }

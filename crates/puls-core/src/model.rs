@@ -115,14 +115,20 @@ impl Snapshot {
     }
 
     pub fn max_temp(&self) -> Option<f32> {
-        self.temps.iter().map(|t| t.celsius).fold(None, |acc, t| match acc {
-            Some(a) if a >= t => Some(a),
-            _ => Some(t),
-        })
+        self.temps
+            .iter()
+            .map(|t| t.celsius)
+            .fold(None, |acc, t| match acc {
+                Some(a) if a >= t => Some(a),
+                _ => Some(t),
+            })
     }
 
     pub fn max_disk_pct(&self) -> f32 {
-        self.disks.iter().map(DiskInfo::used_pct).fold(0.0, f32::max)
+        self.disks
+            .iter()
+            .map(DiskInfo::used_pct)
+            .fold(0.0, f32::max)
     }
 
     /// Reduces the snapshot to a compact history [`Point`].
@@ -167,9 +173,17 @@ fn stat(values: impl Iterator<Item = f64>) -> Stat {
         n += 1;
     }
     if n == 0 {
-        Stat { min: 0.0, avg: 0.0, max: 0.0 }
+        Stat {
+            min: 0.0,
+            avg: 0.0,
+            max: 0.0,
+        }
     } else {
-        Stat { min, avg: sum / n as f64, max }
+        Stat {
+            min,
+            avg: sum / n as f64,
+            max,
+        }
     }
 }
 
@@ -276,13 +290,36 @@ mod tests {
             load: [0.1, 0.2, 0.3],
             uptime_s: 99,
             disks: vec![
-                DiskInfo { name: "a".into(), mount: "/".into(), fs: "ext4".into(), total: 100, used: 30 },
-                DiskInfo { name: "b".into(), mount: "/d".into(), fs: "ext4".into(), total: 100, used: 80 },
+                DiskInfo {
+                    name: "a".into(),
+                    mount: "/".into(),
+                    fs: "ext4".into(),
+                    total: 100,
+                    used: 30,
+                },
+                DiskInfo {
+                    name: "b".into(),
+                    mount: "/d".into(),
+                    fs: "ext4".into(),
+                    total: 100,
+                    used: 80,
+                },
             ],
-            net: NetInfo { rx_bps: 10.0, tx_bps: 5.0, rx_total: 1, tx_total: 2 },
+            net: NetInfo {
+                rx_bps: 10.0,
+                tx_bps: 5.0,
+                rx_total: 1,
+                tx_total: 2,
+            },
             temps: vec![
-                TempInfo { label: "cpu".into(), celsius: 55.0 },
-                TempInfo { label: "gpu".into(), celsius: 61.5 },
+                TempInfo {
+                    label: "cpu".into(),
+                    celsius: 55.0,
+                },
+                TempInfo {
+                    label: "gpu".into(),
+                    celsius: 61.5,
+                },
             ],
             procs: vec![],
         }

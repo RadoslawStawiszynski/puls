@@ -90,7 +90,9 @@ pub const THEMES: [Theme; 4] = [
 impl Theme {
     /// Case-insensitive lookup by name.
     pub fn by_name(name: &str) -> Option<usize> {
-        THEMES.iter().position(|t| t.name.eq_ignore_ascii_case(name))
+        THEMES
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(name))
     }
 
     pub fn dim_style(&self) -> Style {
@@ -102,7 +104,9 @@ impl Theme {
     }
 
     pub fn title(&self) -> Style {
-        Style::default().fg(self.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(self.accent)
+            .add_modifier(Modifier::BOLD)
     }
 
     pub fn selected(&self) -> Style {

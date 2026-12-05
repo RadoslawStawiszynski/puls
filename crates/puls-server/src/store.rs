@@ -88,14 +88,24 @@ impl Store {
                     }
                     hosts.insert(
                         info.name.clone(),
-                        HostState { info, history, latest: None, last_seen_ms },
+                        HostState {
+                            info,
+                            history,
+                            latest: None,
+                            last_seen_ms,
+                        },
                     );
                 }
                 Some(Mutex::new(db))
             }
             None => None,
         };
-        Ok(Self { hosts: RwLock::new(hosts), rules, cfg, db })
+        Ok(Self {
+            hosts: RwLock::new(hosts),
+            rules,
+            cfg,
+            db,
+        })
     }
 
     fn online(&self, last_seen_ms: u64, now: u64) -> bool {
@@ -142,7 +152,12 @@ impl Store {
         if !self.online(st.last_seen_ms, now) {
             return Vec::new();
         }
-        let need = self.rules.iter().map(|r| r.for_samples.max(1)).max().unwrap_or(1);
+        let need = self
+            .rules
+            .iter()
+            .map(|r| r.for_samples.max(1))
+            .max()
+            .unwrap_or(1);
         alerts::evaluate(&self.rules, &st.history.tail(need))
     }
 
@@ -205,9 +220,10 @@ impl Store {
         let mut out: Vec<HostAlert> = hosts
             .iter()
             .flat_map(|(name, st)| {
-                self.alerts_for(st, now)
-                    .into_iter()
-                    .map(|alert| HostAlert { host: name.clone(), alert })
+                self.alerts_for(st, now).into_iter().map(|alert| HostAlert {
+                    host: name.clone(),
+                    alert,
+                })
             })
             .collect();
         out.sort_by(|a, b| a.host.cmp(&b.host).then(a.alert.rule.cmp(&b.alert.rule)));
@@ -276,7 +292,8 @@ impl Db {
         self.inserts += 1;
         if self.inserts % 500 == 1 {
             let cutoff = now_ms().saturating_sub(retention_hours * 3_600_000) as i64;
-            self.conn.execute("DELETE FROM samples WHERE ts < ?1", params![cutoff])?;
+            self.conn
+                .execute("DELETE FROM samples WHERE ts < ?1", params![cutoff])?;
         }
         Ok(())
     }
@@ -362,7 +379,11 @@ mod tests {
     }
 
     fn cfg() -> ServerConfig {
-        ServerConfig { history_len: 5, max_hosts: 2, ..ServerConfig::default() }
+        ServerConfig {
+            history_len: 5,
+            max_hosts: 2,
+            ..ServerConfig::default()
+        }
     }
 
     #[test]
@@ -383,7 +404,10 @@ mod tests {
         let s = Store::new(cfg(), vec![]).unwrap();
         s.ingest(host("a"), snap(1.0)).unwrap();
         s.ingest(host("b"), snap(1.0)).unwrap();
-        assert_eq!(s.ingest(host("c"), snap(1.0)), Err(IngestError::TooManyHosts));
+        assert_eq!(
+            s.ingest(host("c"), snap(1.0)),
+            Err(IngestError::TooManyHosts)
+        );
         s.ingest(host("a"), snap(2.0)).unwrap();
     }
 
