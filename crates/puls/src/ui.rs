@@ -420,6 +420,72 @@ pub fn render_to_string(app: &App, width: u16, height: u16) -> String {
     out
 }
 
+/// Renders one frame as a self-contained, coloured HTML page (for screenshots).
+pub fn render_to_html(app: &App, width: u16, height: u16) -> String {
+    use ratatui::backend::TestBackend;
+    use ratatui::style::{Color, Modifier};
+    use ratatui::Terminal;
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("test backend");
+    term.draw(|f| draw(f, app)).expect("draw");
+    let buf = term.backend().buffer().clone();
+    let (def_fg, def_bg) = ("#d4d4d4", "#1e1e1e");
+    let css = |c: Color, fallback: &'static str| -> String {
+        match c {
+            Color::Reset => fallback.into(),
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Color::Black => "#1e1e1e".into(),
+            Color::Red => "#cd3131".into(),
+            Color::Green => "#0dbc79".into(),
+            Color::Yellow => "#e5e510".into(),
+            Color::Blue => "#2472c8".into(),
+            Color::Magenta => "#bc3fbc".into(),
+            Color::Cyan => "#11a8cd".into(),
+            Color::Gray => "#a0a0a0".into(),
+            Color::DarkGray => "#666666".into(),
+            Color::LightRed => "#f14c4c".into(),
+            Color::LightGreen => "#23d18b".into(),
+            Color::LightYellow => "#f5f543".into(),
+            Color::LightBlue => "#3b8eea".into(),
+            Color::LightMagenta => "#d670d6".into(),
+            Color::LightCyan => "#29b8db".into(),
+            Color::White => "#e5e5e5".into(),
+            Color::Indexed(_) => fallback.into(),
+        }
+    };
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let mut out = format!(
+        "<!doctype html><meta charset=utf-8><title>puls</title><style>body{{margin:0;background:{def_bg}}}\
+pre{{margin:0;padding:14px;display:inline-block;font:15px/1.2 'DejaVu Sans Mono',monospace;color:{def_fg};background:{def_bg}}}</style><pre>"
+    );
+    for y in 0..height {
+        for x in 0..width {
+            let cell = &buf[(x, y)];
+            let (mut fg, mut bg) = (css(cell.fg, def_fg), css(cell.bg, def_bg));
+            if cell.modifier.contains(Modifier::REVERSED) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            let mut style = format!("color:{fg};background:{bg};");
+            if cell.modifier.contains(Modifier::BOLD) {
+                style.push_str("font-weight:bold;");
+            }
+            if cell.modifier.contains(Modifier::UNDERLINED) {
+                style.push_str("text-decoration:underline;");
+            }
+            out.push_str(&format!(
+                "<span style=\"{style}\">{}</span>",
+                esc(cell.symbol())
+            ));
+        }
+        out.push('\n');
+    }
+    out.push_str("</pre>");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +509,16 @@ mod tests {
         ] {
             assert!(out.contains(needle), "missing {needle:?} in:\n{out}");
         }
+    }
+
+    #[test]
+    fn html_render_is_escaped_and_complete() {
+        let a = app();
+        let html = render_to_html(&a, 120, 36);
+        assert!(html.starts_with("<!doctype html>"));
+        assert_eq!(html.matches("<span").count(), 120 * 36);
+        assert!(html.contains(">t</span>"));
+        assert!(!html.contains("<<"));
     }
 
     #[test]

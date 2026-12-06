@@ -179,3 +179,36 @@ async fn invalid_host_name_is_400() {
         .unwrap();
     assert_eq!(r.status(), 400);
 }
+
+#[tokio::test]
+async fn demo_feed_serves_fictional_hosts_with_one_alert() {
+    let store =
+        Arc::new(Store::new(ServerConfig::default(), puls_core::alerts::default_rules()).unwrap());
+    tokio::spawn(puls_server::run_demo_feed(
+        store.clone(),
+        std::time::Duration::from_secs(2),
+        120,
+    ));
+    let state = AppState {
+        store,
+        token: Arc::new(String::new()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let hosts = get(&format!("http://{addr}/api/hosts")).await;
+    let list = hosts["hosts"].as_array().unwrap();
+    let mut names: Vec<&str> = list.iter().map(|h| h["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["db-01", "web-01", "worker-01"]);
+    let alerting: Vec<&str> = list
+        .iter()
+        .filter(|h| h["alert_count"].as_u64().unwrap() > 0)
+        .map(|h| h["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(alerting, ["db-01"]);
+    let detail = get(&format!("http://{addr}/api/hosts/web-01")).await;
+    assert_eq!(detail["info"]["cpu_brand"], "Generic x86_64 CPU");
+}

@@ -19,6 +19,10 @@ struct Cli {
     /// SQLite file for persistent history, overrides [server].sqlite_path
     #[arg(long)]
     sqlite: Option<PathBuf>,
+    /// Serve synthetic data for three fictional hosts (screenshots, demos);
+    /// nothing from this machine is collected or stored
+    #[arg(long)]
+    demo: bool,
 }
 
 #[tokio::main]
@@ -36,6 +40,10 @@ async fn main() -> Result<()> {
     }
     if let Some(p) = cli.sqlite {
         cfg.server.sqlite_path = Some(p);
+    }
+    if cli.demo {
+        // Demo data must never be persisted next to real history.
+        cfg.server.sqlite_path = None;
     }
 
     let loopback = is_loopback_addr(&cfg.server.bind);
@@ -55,6 +63,19 @@ async fn main() -> Result<()> {
     }
 
     let store = Arc::new(Store::new(cfg.server.clone(), cfg.alerts.clone())?);
+    if cli.demo {
+        if !loopback {
+            bail!("--demo is only allowed on a loopback address");
+        }
+        let interval = std::time::Duration::from_secs(2);
+        let backfill = cfg.server.history_len.min(900);
+        tokio::spawn(puls_server::run_demo_feed(
+            store.clone(),
+            interval,
+            backfill,
+        ));
+        tracing::info!("demo mode: serving synthetic data for fictional hosts");
+    }
     let state = AppState {
         store,
         token: Arc::new(cfg.server.token.clone()),

@@ -23,6 +23,9 @@ struct Cli {
     /// Send this many samples and exit (useful for testing)
     #[arg(long)]
     count: Option<u64>,
+    /// Send synthetic samples for three fictional hosts instead of this machine
+    #[arg(long)]
+    demo: bool,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -61,7 +64,11 @@ async fn main() -> Result<()> {
         let term = std::future::pending::<()>();
         tokio::select! { _ = ctrl_c => {}, _ = term => {} }
     };
-    let delivered = puls_agent::run(cfg, cli.count, stop).await?;
+    let delivered = if cli.demo {
+        puls_agent::run_demo(cfg, cli.count, stop).await?
+    } else {
+        puls_agent::run(cfg, cli.count, stop).await?
+    };
     tracing::info!("stopped after {delivered} delivered samples");
     Ok(())
 }

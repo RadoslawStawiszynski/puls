@@ -243,6 +243,27 @@ pub fn is_loopback_addr(addr: &str) -> bool {
         .is_ok_and(|a| a.ip().is_loopback())
 }
 
+/// Demo mode: fills `store` with synthetic history for the fictional fleet and keeps
+/// feeding it live samples every `interval`. Touches nothing of the real machine.
+pub async fn run_demo_feed(store: Arc<Store>, interval: std::time::Duration, backfill: usize) {
+    let now = store::now_ms();
+    let hosts = puls_core::demo::fleet(now);
+    let step = interval.as_millis() as u64;
+    for i in (1..=backfill as u64).rev() {
+        for h in &hosts {
+            let _ = store.ingest(h.info(), h.snapshot(now.saturating_sub(i * step)));
+        }
+    }
+    let mut tick = tokio::time::interval(interval);
+    loop {
+        tick.tick().await;
+        let ts = store::now_ms();
+        for h in &hosts {
+            let _ = store.ingest(h.info(), h.snapshot(ts));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,8 +14,12 @@ Monitor systemu w Rust: **interfejs terminalowy (TUI)** oraz **dashboard WWW** d
 
 ![Dashboard WWW, ciemny motyw, aktywny alert](docs/screenshots/web-dashboard-dark.png)
 
-Zrzuty: [dashboard jasny](docs/screenshots/web-dashboard.png), [TUI jako zrzut tekstowy](docs/screenshots/tui-overview.txt)
-(TUI to aplikacja terminalowa, więc zrzut powstał z renderowania ramki do tekstu; kolory w nim nie występują).
+![TUI, widok przeglądu](docs/screenshots/tui-overview.png)
+
+Zrzuty: [dashboard jasny](docs/screenshots/web-dashboard.png), [TUI jako zrzut tekstowy](docs/screenshots/tui-overview.txt).
+Wszystkie zrzuty pochodzą z **trybu demo** (`--demo`): trzy fikcyjne hosty (`web-01`, `db-01`, `worker-01`) i wymyślone procesy,
+żadne dane prawdziwej maszyny nie trafiają do dokumentacji. Zrzut TUI w PNG to ramka ratatui wyrenderowana do HTML
+(ukryta flaga `--render-html`) i sfotografowana w przeglądarce.
 
 ## Co to jest
 
@@ -95,6 +99,19 @@ Klawisze: `?` pomoc, `Tab`/`1`/`2` widok (przegląd / procesy), `↑↓ PgUp PgD
 
 TUI odmawia wysłania sygnału do PID 1 i do samego siebie. Motyw `mono` nie używa kolorów (poziom obciążenia oznaczają
 pogrubienie i podkreślenie), więc działa na każdym terminalu.
+
+### Tryb demo
+
+Syntetyczne metryki (CPU, pamięć, sieć, dyski, procesy, jeden aktywny alert "Disk almost full" na hoście `db-01`) bez
+dotykania prawdziwej maszyny; krzywe są funkcją czasu, więc historia jest od razu wypełniona:
+
+```bash
+puls --demo                      # TUI z danymi hosta db-01 (zabijanie procesów wyłączone)
+puls-server --demo               # serwer + dashboard z 3 fikcyjnymi hostami, tylko na adresie loopback
+puls-agent --demo --server http://127.0.0.1:8787   # agent wysyłający te same fikcyjne hosty do zwykłego serwera
+```
+
+Serwer w trybie demo nie zapisuje niczego do SQLite. Generator: [`crates/puls-core/src/demo.rs`](crates/puls-core/src/demo.rs).
 
 ### Serwer + agent
 
@@ -208,7 +225,7 @@ alertów, odrzucenia złego tokenu, złego JSON, zbyt dużego ciała i nagłówk
   przez `kill_with` ma sens na Unixie.
 - Obraz Docker i jednostka systemd są dołączone jako przykłady; w środowisku, w którym powstał projekt, nie budowano obrazu
   ani nie instalowano jednostki.
-- Brak ręcznego zrzutu ekranu TUI w PNG (jest zrzut tekstowy).
+- Zrzut TUI w PNG jest renderowany z bufora ratatui, nie jest zrzutem prawdziwego emulatora terminala (stąd drobne szwy między znakami blokowymi).
 
 ## Pochodzenie
 

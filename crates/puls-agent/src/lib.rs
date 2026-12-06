@@ -115,6 +115,56 @@ pub async fn run(
     Ok(delivered)
 }
 
+/// Demo mode: pushes synthetic samples for the fictional fleet (never reads this
+/// machine). Same delivery rules as [`run`]; returns the number of delivered samples.
+pub async fn run_demo(
+    cfg: AgentConfig,
+    count: Option<u64>,
+    stop: impl Future<Output = ()>,
+) -> Result<u64> {
+    let hosts = puls_core::demo::fleet(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    );
+    let url = ingest_url(&cfg.server_url);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .user_agent(concat!("puls-agent/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let mut tick = tokio::time::interval(Duration::from_secs(cfg.interval_secs.max(1)));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tokio::pin!(stop);
+    tracing::info!("demo mode: reporting fictional hosts to {url}");
+    let (mut delivered, mut attempts) = (0u64, 0u64);
+    loop {
+        tokio::select! {
+            _ = &mut stop => break,
+            _ = tick.tick() => {}
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        attempts += 1;
+        for h in &hosts {
+            let payload = IngestPayload {
+                host: h.info(),
+                snapshot: h.snapshot(ts),
+            };
+            match push(&client, &url, &cfg.token, &payload).await {
+                Ok(()) => delivered += 1,
+                Err(e) => tracing::warn!("delivery failed: {e:#}"),
+            }
+        }
+        if count.is_some_and(|c| attempts >= c) {
+            break;
+        }
+    }
+    Ok(delivered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
