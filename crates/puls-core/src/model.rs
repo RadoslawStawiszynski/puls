@@ -395,4 +395,139 @@ mod tests {
         assert_eq!(fmt_uptime(90_000), "1d 01h 00m");
         assert_eq!(fmt_uptime(65), "1m 05s");
     }
+
+    /// Deterministic xorshift32 PRNG for property tests (no external deps).
+    struct XorShift(u32);
+    impl XorShift {
+        fn next(&mut self) -> u32 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            x
+        }
+        fn below(&mut self, hi: u32) -> u32 {
+            self.next() % hi
+        }
+    }
+
+    fn random_points(rng: &mut XorShift, len: usize) -> Vec<Point> {
+        (0..len)
+            .map(|i| Point {
+                ts_ms: (i as u64) * 1000 + 1,
+                cpu: (rng.below(101) as f32) - 50.0,
+                mem_pct: rng.below(101) as f32,
+                swap_pct: rng.below(101) as f32,
+                disk_pct: rng.below(101) as f32,
+                temp: None,
+                rx_bps: rng.below(1000) as f64,
+                tx_bps: rng.below(1000) as f64,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn downsample_properties() {
+        let mut rng = XorShift(0xDEADBEEF);
+
+        for _ in 0..200 {
+            let len = rng.below(2001) as usize; // 0..=2000
+            let max = rng.below(401) as usize; // 0..=400
+            let points = random_points(&mut rng, len);
+            let result = downsample(&points, max);
+
+            // Length property
+            if max > 0 && len > max {
+                assert!(
+                    result.len() <= max,
+                    "len={len} max={max} result.len={}",
+                    result.len()
+                );
+            } else {
+                assert_eq!(result.len(), len, "len={len} max={max}");
+            }
+
+            if points.is_empty() {
+                continue;
+            }
+
+            // ts_ms strictly increasing (input was strictly increasing)
+            for w in result.windows(2) {
+                assert!(
+                    w[0].ts_ms < w[1].ts_ms,
+                    "ts not strictly increasing: {} >= {}",
+                    w[0].ts_ms,
+                    w[1].ts_ms
+                );
+            }
+
+            // Last ts_ms preserved
+            assert_eq!(
+                result.last().unwrap().ts_ms,
+                points.last().unwrap().ts_ms,
+                "last ts_ms mismatch"
+            );
+
+            // cpu within [min, max] of input
+            let cpu_min = points.iter().map(|p| p.cpu).fold(f32::INFINITY, f32::min);
+            let cpu_max = points
+                .iter()
+                .map(|p| p.cpu)
+                .fold(f32::NEG_INFINITY, f32::max);
+            for p in &result {
+                assert!(
+                    (p.cpu - cpu_min).abs() <= (cpu_max - cpu_min) + 1e-4
+                        && p.cpu >= cpu_min - 1e-4
+                        && p.cpu <= cpu_max + 1e-4,
+                    "cpu {} outside [{}, {}]",
+                    p.cpu,
+                    cpu_min,
+                    cpu_max
+                );
+            }
+
+            // disk_pct not greater than input max
+            let disk_max = points.iter().map(|p| p.disk_pct).fold(0.0f32, f32::max);
+            for p in &result {
+                assert!(
+                    p.disk_pct <= disk_max + 1e-6,
+                    "disk_pct {} > input max {}",
+                    p.disk_pct,
+                    disk_max
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn summarize_properties() {
+        let mut rng = XorShift(0xCAFEBABE);
+
+        for _ in 0..200 {
+            let len = rng.below(2001) as usize;
+            let points = random_points(&mut rng, len);
+            let s = summarize(&points);
+
+            for (name, st) in [
+                ("cpu", &s.cpu),
+                ("mem_pct", &s.mem_pct),
+                ("rx_bps", &s.rx_bps),
+                ("tx_bps", &s.tx_bps),
+            ] {
+                assert!(
+                    st.min <= st.avg + 1e-9,
+                    "{name}: min {} > avg {}",
+                    st.min,
+                    st.avg
+                );
+                assert!(
+                    st.avg <= st.max + 1e-9,
+                    "{name}: avg {} > max {}",
+                    st.avg,
+                    st.max
+                );
+            }
+        }
+    }
 }
