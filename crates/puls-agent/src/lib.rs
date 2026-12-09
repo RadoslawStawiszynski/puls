@@ -32,6 +32,21 @@ pub fn ingest_url(server_url: &str) -> String {
     format!("{}/api/ingest", server_url.trim_end_matches('/'))
 }
 
+/// Exponential backoff: `interval * 2^failures`, clamped to `[interval, 60s]`.
+///
+/// For `failures == 0` returns `interval` unchanged. Overflow-safe for any `u32` input.
+pub fn backoff_delay(failures: u32, interval: Duration) -> Duration {
+    if failures == 0 {
+        return interval;
+    }
+    let cap = Duration::from_secs(60);
+    let shift = failures.min(63);
+    let multiplier: u64 = 1u64 << shift;
+    let total_nanos = interval.as_secs() * 1_000_000_000 + interval.subsec_nanos() as u64;
+    let result_nanos = total_nanos.saturating_mul(multiplier);
+    Duration::from_nanos(result_nanos).min(cap).max(interval)
+}
+
 /// Sends one payload. Returns an error on transport failure or non-2xx status.
 pub async fn push(
     client: &reqwest::Client,
@@ -73,7 +88,8 @@ pub async fn run(
         .timeout(Duration::from_secs(5))
         .user_agent(concat!("puls-agent/", env!("CARGO_PKG_VERSION")))
         .build()?;
-    let mut tick = tokio::time::interval(Duration::from_secs(cfg.interval_secs.max(1)));
+    let base_interval = Duration::from_secs(cfg.interval_secs.max(1));
+    let mut tick = tokio::time::interval(base_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tokio::pin!(stop);
 
@@ -83,10 +99,19 @@ pub async fn run(
         cfg.interval_secs.max(1)
     );
     let (mut delivered, mut attempts, mut failing) = (0u64, 0u64, false);
+    let mut consecutive_failures: u32 = 0;
     loop {
-        tokio::select! {
-            _ = &mut stop => break,
-            _ = tick.tick() => {}
+        if consecutive_failures > 0 {
+            let delay = backoff_delay(consecutive_failures, base_interval);
+            tokio::select! {
+                _ = &mut stop => break,
+                _ = tokio::time::sleep(delay) => {}
+            }
+        } else {
+            tokio::select! {
+                _ = &mut stop => break,
+                _ = tick.tick() => {}
+            }
         }
         let payload = IngestPayload {
             host: host.clone(),
@@ -96,12 +121,14 @@ pub async fn run(
         match push(&client, &url, &cfg.token, &payload).await {
             Ok(()) => {
                 delivered += 1;
+                consecutive_failures = 0;
                 if failing {
                     tracing::info!("server reachable again");
                     failing = false;
                 }
             }
             Err(e) => {
+                consecutive_failures = consecutive_failures.saturating_add(1);
                 if !failing {
                     tracing::warn!("delivery failed: {e:#} (will keep retrying)");
                     failing = true;
@@ -181,5 +208,16 @@ mod tests {
     fn url_joining() {
         assert_eq!(ingest_url("http://h:1/"), "http://h:1/api/ingest");
         assert_eq!(ingest_url("http://h:1"), "http://h:1/api/ingest");
+    }
+
+    #[test]
+    fn backoff_grows_and_caps() {
+        let interval = Duration::from_secs(2);
+        assert_eq!(backoff_delay(0, interval), Duration::from_secs(2));
+        assert_eq!(backoff_delay(1, interval), Duration::from_secs(4));
+        assert_eq!(backoff_delay(2, interval), Duration::from_secs(8));
+        assert_eq!(backoff_delay(3, interval), Duration::from_secs(16));
+        assert_eq!(backoff_delay(10, interval), Duration::from_secs(60));
+        assert_eq!(backoff_delay(u32::MAX, interval), Duration::from_secs(60));
     }
 }
