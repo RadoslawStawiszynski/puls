@@ -2,7 +2,7 @@
 //!
 //! Every field has a default, so an empty (or missing) file is valid.
 
-use crate::alerts::{default_rules, AlertRule};
+use crate::alerts::{default_rules, AlertRule, Metric};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,8 @@ pub enum ConfigError {
     Read(PathBuf, std::io::Error),
     #[error("invalid config {0}: {1}")]
     Parse(PathBuf, toml::de::Error),
+    #[error("{0}")]
+    Invalid(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,10 +128,72 @@ impl Config {
         toml::from_str(s)
     }
 
+    /// Validates that all configuration values are within acceptable ranges.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.server.history_len < 10 {
+            return Err(ConfigError::Invalid(format!(
+                "server.history_len: {} < 10",
+                self.server.history_len
+            )));
+        }
+        if self.server.max_hosts < 1 {
+            return Err(ConfigError::Invalid(format!(
+                "server.max_hosts: {} < 1",
+                self.server.max_hosts
+            )));
+        }
+        if self.server.offline_after_secs < 1 {
+            return Err(ConfigError::Invalid(format!(
+                "server.offline_after_secs: {} < 1",
+                self.server.offline_after_secs
+            )));
+        }
+        if self.agent.interval_secs < 1 {
+            return Err(ConfigError::Invalid(format!(
+                "agent.interval_secs: {} < 1",
+                self.agent.interval_secs
+            )));
+        }
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for (i, rule) in self.alerts.iter().enumerate() {
+            if rule.name.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "alerts[{}].name: must not be empty",
+                    i
+                )));
+            }
+            if !seen.insert(rule.name.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "alerts[{}].name: duplicate name '{}'",
+                    i, rule.name
+                )));
+            }
+            if rule.for_samples < 1 {
+                return Err(ConfigError::Invalid(format!(
+                    "alerts[{}].for_samples: {} < 1",
+                    i, rule.for_samples
+                )));
+            }
+            let is_pct = matches!(
+                rule.metric,
+                Metric::Cpu | Metric::Memory | Metric::Swap | Metric::Disk
+            );
+            if is_pct && (rule.threshold < 0.0 || rule.threshold > 100.0) {
+                return Err(ConfigError::Invalid(format!(
+                    "alerts[{}].threshold: {} poza zakresem 0..=100",
+                    i, rule.threshold
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Loads a config file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Read(path.into(), e))?;
-        Self::from_toml(&text).map_err(|e| ConfigError::Parse(path.into(), e))
+        let cfg = Self::from_toml(&text).map_err(|e| ConfigError::Parse(path.into(), e))?;
+        cfg.validate()?;
+        Ok(cfg)
     }
 
     /// Loads `explicit` if given (error if broken); otherwise tries
@@ -218,5 +282,56 @@ mod tests {
     fn example_config_in_repo_parses() {
         let text = include_str!("../../../puls.example.toml");
         Config::from_toml(text).expect("puls.example.toml must parse");
+    }
+
+    #[test]
+    fn validate_rejects_bad_values() {
+        // 1. server.history_len < 10
+        let mut c = Config::default();
+        c.server.history_len = 5;
+        assert!(c.validate().is_err());
+
+        // 2. server.max_hosts < 1
+        let mut c = Config::default();
+        c.server.max_hosts = 0;
+        assert!(c.validate().is_err());
+
+        // 3. server.offline_after_secs < 1
+        let mut c = Config::default();
+        c.server.offline_after_secs = 0;
+        assert!(c.validate().is_err());
+
+        // 4. agent.interval_secs < 1
+        let mut c = Config::default();
+        c.agent.interval_secs = 0;
+        assert!(c.validate().is_err());
+
+        // 5. alert for_samples < 1
+        let mut c = Config::default();
+        c.alerts[0].for_samples = 0;
+        assert!(c.validate().is_err());
+
+        // 6. alert empty name
+        let mut c = Config::default();
+        c.alerts[0].name = String::new();
+        assert!(c.validate().is_err());
+
+        // 7. duplicate alert names
+        let mut c = Config::default();
+        c.alerts[1].name = c.alerts[0].name.clone();
+        assert!(c.validate().is_err());
+
+        // 8. percentage metric threshold out of range
+        let mut c = Config::default();
+        c.alerts[0].threshold = 250.0;
+        assert!(c.validate().is_err());
+
+        // Config::default() passes validation
+        assert!(Config::default().validate().is_ok());
+
+        // puls.example.toml passes validation
+        let text = include_str!("../../../puls.example.toml");
+        let c = Config::from_toml(text).unwrap();
+        assert!(c.validate().is_ok());
     }
 }
