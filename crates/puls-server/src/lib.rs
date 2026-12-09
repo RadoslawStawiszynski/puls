@@ -39,6 +39,7 @@ pub fn app(state: AppState) -> Router {
         .route("/api/hosts", get(hosts))
         .route("/api/hosts/{name}", get(host_detail))
         .route("/api/hosts/{name}/history", get(host_history))
+        .route("/api/hosts/{name}/history.csv", get(host_history_csv))
         .route("/api/alerts", get(alerts))
         .route("/api/rules", get(rules))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -221,6 +222,43 @@ async fn host_history(
     let stats = summarize(&raw);
     let points = downsample(&raw, q.points.unwrap_or(300).clamp(1, 1000));
     Ok(Json(HistoryResponse { points, stats }))
+}
+
+/// `GET /api/hosts/{name}/history.csv` — exports host history as a CSV download.
+async fn host_history_csv(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !valid_host_name(&name) {
+        return Err(ApiError::BadRequest("invalid host name".into()));
+    }
+    let limit = q.limit.unwrap_or(300).clamp(1, st.store.history_capacity());
+    let points = st.store.history(&name, limit).ok_or(ApiError::NotFound)?;
+
+    let mut csv = String::from("ts_ms,cpu,mem_pct,swap_pct,disk_pct,temp,rx_bps,tx_bps\n");
+    for p in &points {
+        let temp = p.temp.map_or_else(String::new, |t| t.to_string());
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{}\n",
+            p.ts_ms, p.cpu, p.mem_pct, p.swap_pct, p.disk_pct, temp, p.rx_bps, p.tx_bps
+        ));
+    }
+
+    let disposition = format!("attachment; filename=\"{}-history.csv\"", name);
+    let disposition = HeaderValue::from_str(&disposition)
+        .map_err(|_| ApiError::BadRequest("invalid host name".into()))?;
+
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        csv,
+    ))
 }
 
 #[derive(Serialize)]

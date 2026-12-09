@@ -181,6 +181,48 @@ async fn invalid_host_name_is_400() {
 }
 
 #[tokio::test]
+async fn history_csv_export() {
+    let base = start(vec![]).await;
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(3), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 3);
+
+    let resp = reqwest::get(format!("{base}/api/hosts/e2e-host/history.csv"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers()["content-type"].to_str().unwrap(),
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        resp.headers()["content-disposition"].to_str().unwrap(),
+        "attachment; filename=\"e2e-host-history.csv\""
+    );
+    let body = resp.text().await.unwrap();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 4); // header + 3 data rows
+    assert_eq!(
+        lines[0],
+        "ts_ms,cpu,mem_pct,swap_pct,disk_pct,temp,rx_bps,tx_bps"
+    );
+    for line in &lines[1..] {
+        let fields: Vec<&str> = line.split(',').collect();
+        assert_eq!(fields.len(), 8);
+    }
+}
+
+#[tokio::test]
+async fn history_csv_unknown_host_is_404() {
+    let base = start(vec![]).await;
+    let resp = reqwest::get(format!("{base}/api/hosts/ghost/history.csv"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+}
+
+#[tokio::test]
 async fn metrics_endpoint_exposes_hosts() {
     let base = start(vec![]).await;
     let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())

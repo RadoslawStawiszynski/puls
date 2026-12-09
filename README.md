@@ -184,6 +184,7 @@ Domyślne reguły: CPU > 90% przez 5 próbek, pamięć > 90% przez 3, dysk > 95%
 | `GET /api/hosts` | lista hostów z ostatnimi wartościami, stanem online i liczbą alertów |
 | `GET /api/hosts/{name}` | szczegóły: ostatni `Snapshot`, aktywne alerty |
 | `GET /api/hosts/{name}/history?limit=300&points=300` | historia (uśredniana do `points`) i statystyki min/średnia/max |
+| `GET /api/hosts/{name}/history.csv?limit=300` | eksport historii do CSV (`Content-Disposition: attachment`) |
 | `GET /api/alerts`, `GET /api/rules` | aktywne alerty wszystkich hostów, reguły |
 | `GET /metrics` | metryki w formacie Prometheus (`text/plain; version=0.0.4`) |
 | `GET /healthz` | `ok` |
