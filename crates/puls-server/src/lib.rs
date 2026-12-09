@@ -34,6 +34,7 @@ pub fn app(state: AppState) -> Router {
         .route("/assets/app.js", get(app_js))
         .route("/assets/style.css", get(style_css))
         .route("/healthz", get(|| async { "ok" }))
+        .route("/metrics", get(metrics))
         .route("/api/ingest", post(ingest))
         .route("/api/hosts", get(hosts))
         .route("/api/hosts/{name}", get(host_detail))
@@ -235,6 +236,103 @@ async fn alerts(State(st): State<AppState>) -> Json<AlertsResponse> {
 
 async fn rules(State(st): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "rules": st.store.rules() }))
+}
+
+/// Escapes a string for use as a Prometheus label value (`\`, `"`, newline).
+fn prom_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `GET /metrics` — Prometheus text exposition format (no auth, like other read endpoints).
+async fn metrics(State(st): State<AppState>) -> impl IntoResponse {
+    let summaries = st.store.summaries();
+    let mut out = String::new();
+
+    out.push_str("# HELP puls_hosts Total number of known hosts.\n");
+    out.push_str("# TYPE puls_hosts gauge\n");
+    out.push_str(&format!("puls_hosts {}\n", summaries.len()));
+
+    out.push_str("# HELP puls_host_online Whether the host is online (1) or offline (0).\n");
+    out.push_str("# TYPE puls_host_online gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_host_online{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.online as u8
+        ));
+    }
+
+    out.push_str("# HELP puls_cpu_percent CPU usage percentage.\n");
+    out.push_str("# TYPE puls_cpu_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_cpu_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.cpu
+        ));
+    }
+
+    out.push_str("# HELP puls_memory_percent Memory usage percentage.\n");
+    out.push_str("# TYPE puls_memory_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_memory_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.mem_pct
+        ));
+    }
+
+    out.push_str("# HELP puls_swap_percent Swap usage percentage.\n");
+    out.push_str("# TYPE puls_swap_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_swap_percent{{host=\"{}\"}} 0\n",
+            prom_escape(&h.name)
+        ));
+    }
+
+    out.push_str("# HELP puls_disk_percent Highest disk usage percentage.\n");
+    out.push_str("# TYPE puls_disk_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_disk_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.disk_pct
+        ));
+    }
+
+    out.push_str("# HELP puls_temperature_celsius Hottest sensor temperature in Celsius.\n");
+    out.push_str("# TYPE puls_temperature_celsius gauge\n");
+    for h in &summaries {
+        if let Some(t) = h.temp {
+            out.push_str(&format!(
+                "puls_temperature_celsius{{host=\"{}\"}} {}\n",
+                prom_escape(&h.name),
+                t
+            ));
+        }
+    }
+
+    out.push_str("# HELP puls_active_alerts Number of active alerts for the host.\n");
+    out.push_str("# TYPE puls_active_alerts gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_active_alerts{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.alert_count
+        ));
+    }
+
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out)
 }
 
 /// True for loopback socket addresses such as `127.0.0.1:8787` or `[::1]:8787`.

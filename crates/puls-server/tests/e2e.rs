@@ -181,6 +181,28 @@ async fn invalid_host_name_is_400() {
 }
 
 #[tokio::test]
+async fn metrics_endpoint_exposes_hosts() {
+    let base = start(vec![]).await;
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 2);
+
+    let resp = reqwest::get(format!("{base}/metrics")).await.unwrap();
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("text/plain; version=0.0.4"));
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("puls_hosts 1"));
+    assert!(body.contains("puls_host_online{host=\"e2e-host\"} 1"));
+    assert!(body.contains("puls_cpu_percent{host=\"e2e-host\"}"));
+}
+
+#[tokio::test]
 async fn demo_feed_serves_fictional_hosts_with_one_alert() {
     let store =
         Arc::new(Store::new(ServerConfig::default(), puls_core::alerts::default_rules()).unwrap());
