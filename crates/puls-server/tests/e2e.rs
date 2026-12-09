@@ -223,6 +223,53 @@ async fn history_csv_unknown_host_is_404() {
 }
 
 #[tokio::test]
+async fn alerts_filter_by_severity_and_host() {
+    let warn_rule = AlertRule {
+        name: "warn".into(),
+        metric: Metric::Cpu,
+        op: Op::Below,
+        threshold: 1000.0,
+        for_samples: 1,
+        severity: Severity::Warning,
+    };
+    let crit_rule = AlertRule {
+        name: "crit".into(),
+        metric: Metric::Cpu,
+        op: Op::Below,
+        threshold: 1000.0,
+        for_samples: 1,
+        severity: Severity::Critical,
+    };
+    let base = start(vec![warn_rule, crit_rule]).await;
+
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 2);
+
+    // No filter: both alerts
+    let all = get(&format!("{base}/api/alerts")).await;
+    assert_eq!(all["alerts"].as_array().unwrap().len(), 2);
+
+    // severity=critical: only the critical one
+    let crit = get(&format!("{base}/api/alerts?severity=critical")).await;
+    assert_eq!(crit["alerts"].as_array().unwrap().len(), 1);
+    assert_eq!(crit["alerts"][0]["severity"], "critical");
+
+    // host=inny: no alerts for that host
+    let other = get(&format!("{base}/api/alerts?host=inny")).await;
+    assert_eq!(other["alerts"].as_array().unwrap().len(), 0);
+
+    // severity=xyz: 400 with JSON error
+    let r = reqwest::get(format!("{base}/api/alerts?severity=xyz"))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let body: Value = r.json().await.unwrap();
+    assert!(body["error"].as_str().unwrap().contains("severity"));
+}
+
+#[tokio::test]
 async fn metrics_endpoint_exposes_hosts() {
     let base = start(vec![]).await;
     let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())

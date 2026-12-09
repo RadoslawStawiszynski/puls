@@ -8,6 +8,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use puls_core::alerts::Severity;
 use puls_core::model::{downsample, summarize, IngestPayload, Point, Stats};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -261,15 +262,51 @@ async fn host_history_csv(
     ))
 }
 
+#[derive(Deserialize)]
+struct AlertsQuery {
+    /// Minimum severity: `warning` (all) or `critical` (critical only).
+    severity: Option<String>,
+    /// Filter to a single host name.
+    host: Option<String>,
+}
+
 #[derive(Serialize)]
 struct AlertsResponse {
     alerts: Vec<store::HostAlert>,
 }
 
-async fn alerts(State(st): State<AppState>) -> Json<AlertsResponse> {
-    Json(AlertsResponse {
-        alerts: st.store.all_alerts(),
-    })
+/// `GET /api/alerts` — active alerts, optionally filtered by `severity` and/or `host`.
+async fn alerts(
+    State(st): State<AppState>,
+    Query(q): Query<AlertsQuery>,
+) -> Result<Json<AlertsResponse>, ApiError> {
+    let min_sev = match q.severity.as_deref() {
+        None => Some(Severity::Warning),
+        Some("warning") => Some(Severity::Warning),
+        Some("critical") => Some(Severity::Critical),
+        Some(other) => {
+            return Err(ApiError::BadRequest(format!(
+                "invalid severity '{other}', expected 'warning' or 'critical'"
+            )))
+        }
+    };
+    if let Some(host) = &q.host {
+        if !valid_host_name(host) {
+            return Err(ApiError::BadRequest("invalid host name".into()));
+        }
+    }
+    let mut alerts = st.store.all_alerts();
+    if let Some(sev) = min_sev {
+        alerts.retain(|a| match (a.alert.severity, sev) {
+            (Severity::Critical, _) => true,
+            (Severity::Warning, Severity::Warning) => true,
+            (Severity::Warning, Severity::Critical) => false,
+        });
+    }
+    if let Some(host) = &q.host {
+        alerts.retain(|a| a.host == *host);
+    }
+    Ok(Json(AlertsResponse { alerts }))
 }
 
 async fn rules(State(st): State<AppState>) -> Json<serde_json::Value> {
