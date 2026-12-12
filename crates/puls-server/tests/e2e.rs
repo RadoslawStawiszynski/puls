@@ -181,6 +181,117 @@ async fn invalid_host_name_is_400() {
 }
 
 #[tokio::test]
+async fn history_csv_export() {
+    let base = start(vec![]).await;
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(3), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 3);
+
+    let resp = reqwest::get(format!("{base}/api/hosts/e2e-host/history.csv"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers()["content-type"].to_str().unwrap(),
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        resp.headers()["content-disposition"].to_str().unwrap(),
+        "attachment; filename=\"e2e-host-history.csv\""
+    );
+    let body = resp.text().await.unwrap();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 4); // header + 3 data rows
+    assert_eq!(
+        lines[0],
+        "ts_ms,cpu,mem_pct,swap_pct,disk_pct,temp,rx_bps,tx_bps"
+    );
+    for line in &lines[1..] {
+        let fields: Vec<&str> = line.split(',').collect();
+        assert_eq!(fields.len(), 8);
+    }
+}
+
+#[tokio::test]
+async fn history_csv_unknown_host_is_404() {
+    let base = start(vec![]).await;
+    let resp = reqwest::get(format!("{base}/api/hosts/ghost/history.csv"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+}
+
+#[tokio::test]
+async fn alerts_filter_by_severity_and_host() {
+    let warn_rule = AlertRule {
+        name: "warn".into(),
+        metric: Metric::Cpu,
+        op: Op::Below,
+        threshold: 1000.0,
+        for_samples: 1,
+        severity: Severity::Warning,
+    };
+    let crit_rule = AlertRule {
+        name: "crit".into(),
+        metric: Metric::Cpu,
+        op: Op::Below,
+        threshold: 1000.0,
+        for_samples: 1,
+        severity: Severity::Critical,
+    };
+    let base = start(vec![warn_rule, crit_rule]).await;
+
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 2);
+
+    // No filter: both alerts
+    let all = get(&format!("{base}/api/alerts")).await;
+    assert_eq!(all["alerts"].as_array().unwrap().len(), 2);
+
+    // severity=critical: only the critical one
+    let crit = get(&format!("{base}/api/alerts?severity=critical")).await;
+    assert_eq!(crit["alerts"].as_array().unwrap().len(), 1);
+    assert_eq!(crit["alerts"][0]["severity"], "critical");
+
+    // host=inny: no alerts for that host
+    let other = get(&format!("{base}/api/alerts?host=inny")).await;
+    assert_eq!(other["alerts"].as_array().unwrap().len(), 0);
+
+    // severity=xyz: 400 with JSON error
+    let r = reqwest::get(format!("{base}/api/alerts?severity=xyz"))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let body: Value = r.json().await.unwrap();
+    assert!(body["error"].as_str().unwrap().contains("severity"));
+}
+
+#[tokio::test]
+async fn metrics_endpoint_exposes_hosts() {
+    let base = start(vec![]).await;
+    let delivered = puls_agent::run(agent_cfg(&base, TOKEN), Some(2), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(delivered, 2);
+
+    let resp = reqwest::get(format!("{base}/metrics")).await.unwrap();
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("text/plain; version=0.0.4"));
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("puls_hosts 1"));
+    assert!(body.contains("puls_host_online{host=\"e2e-host\"} 1"));
+    assert!(body.contains("puls_cpu_percent{host=\"e2e-host\"}"));
+}
+
+#[tokio::test]
 async fn demo_feed_serves_fictional_hosts_with_one_alert() {
     let store =
         Arc::new(Store::new(ServerConfig::default(), puls_core::alerts::default_rules()).unwrap());
@@ -211,4 +322,37 @@ async fn demo_feed_serves_fictional_hosts_with_one_alert() {
     assert_eq!(alerting, ["db-01"]);
     let detail = get(&format!("http://{addr}/api/hosts/web-01")).await;
     assert_eq!(detail["info"]["cpu_brand"], "Generic x86_64 CPU");
+}
+
+#[tokio::test]
+async fn metrics_report_real_swap_usage() {
+    let base = start(vec![]).await;
+    let mut col = puls_core::Collector::new(1).unwrap();
+    let info = col.host_info(Some("swap-host"));
+    let mut snapshot = col.sample();
+    snapshot.swap_total = 1000;
+    snapshot.swap_used = 250;
+    let payload = puls_core::IngestPayload {
+        host: info,
+        snapshot,
+    };
+    let r = reqwest::Client::new()
+        .post(format!("{base}/api/ingest"))
+        .bearer_auth(TOKEN)
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+
+    let body = reqwest::get(format!("{base}/metrics"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("puls_swap_percent{host=\"swap-host\"} 25"),
+        "swap gauge must come from the sample, got:\n{body}"
+    );
 }

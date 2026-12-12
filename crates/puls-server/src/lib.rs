@@ -8,6 +8,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use puls_core::alerts::Severity;
 use puls_core::model::{downsample, summarize, IngestPayload, Point, Stats};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -34,10 +35,12 @@ pub fn app(state: AppState) -> Router {
         .route("/assets/app.js", get(app_js))
         .route("/assets/style.css", get(style_css))
         .route("/healthz", get(|| async { "ok" }))
+        .route("/metrics", get(metrics))
         .route("/api/ingest", post(ingest))
         .route("/api/hosts", get(hosts))
         .route("/api/hosts/{name}", get(host_detail))
         .route("/api/hosts/{name}/history", get(host_history))
+        .route("/api/hosts/{name}/history.csv", get(host_history_csv))
         .route("/api/alerts", get(alerts))
         .route("/api/rules", get(rules))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -222,19 +225,190 @@ async fn host_history(
     Ok(Json(HistoryResponse { points, stats }))
 }
 
+/// `GET /api/hosts/{name}/history.csv` — exports host history as a CSV download.
+async fn host_history_csv(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !valid_host_name(&name) {
+        return Err(ApiError::BadRequest("invalid host name".into()));
+    }
+    let limit = q.limit.unwrap_or(300).clamp(1, st.store.history_capacity());
+    let points = st.store.history(&name, limit).ok_or(ApiError::NotFound)?;
+
+    let mut csv = String::from("ts_ms,cpu,mem_pct,swap_pct,disk_pct,temp,rx_bps,tx_bps\n");
+    for p in &points {
+        let temp = p.temp.map_or_else(String::new, |t| t.to_string());
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{}\n",
+            p.ts_ms, p.cpu, p.mem_pct, p.swap_pct, p.disk_pct, temp, p.rx_bps, p.tx_bps
+        ));
+    }
+
+    let disposition = format!("attachment; filename=\"{}-history.csv\"", name);
+    let disposition = HeaderValue::from_str(&disposition)
+        .map_err(|_| ApiError::BadRequest("invalid host name".into()))?;
+
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        csv,
+    ))
+}
+
+#[derive(Deserialize)]
+struct AlertsQuery {
+    /// Minimum severity: `warning` (all) or `critical` (critical only).
+    severity: Option<String>,
+    /// Filter to a single host name.
+    host: Option<String>,
+}
+
 #[derive(Serialize)]
 struct AlertsResponse {
     alerts: Vec<store::HostAlert>,
 }
 
-async fn alerts(State(st): State<AppState>) -> Json<AlertsResponse> {
-    Json(AlertsResponse {
-        alerts: st.store.all_alerts(),
-    })
+/// `GET /api/alerts` — active alerts, optionally filtered by `severity` and/or `host`.
+async fn alerts(
+    State(st): State<AppState>,
+    Query(q): Query<AlertsQuery>,
+) -> Result<Json<AlertsResponse>, ApiError> {
+    let min_sev = match q.severity.as_deref() {
+        None => Some(Severity::Warning),
+        Some("warning") => Some(Severity::Warning),
+        Some("critical") => Some(Severity::Critical),
+        Some(other) => {
+            return Err(ApiError::BadRequest(format!(
+                "invalid severity '{other}', expected 'warning' or 'critical'"
+            )))
+        }
+    };
+    if let Some(host) = &q.host {
+        if !valid_host_name(host) {
+            return Err(ApiError::BadRequest("invalid host name".into()));
+        }
+    }
+    let mut alerts = st.store.all_alerts();
+    if let Some(sev) = min_sev {
+        alerts.retain(|a| match (a.alert.severity, sev) {
+            (Severity::Critical, _) => true,
+            (Severity::Warning, Severity::Warning) => true,
+            (Severity::Warning, Severity::Critical) => false,
+        });
+    }
+    if let Some(host) = &q.host {
+        alerts.retain(|a| a.host == *host);
+    }
+    Ok(Json(AlertsResponse { alerts }))
 }
 
 async fn rules(State(st): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "rules": st.store.rules() }))
+}
+
+/// Escapes a string for use as a Prometheus label value (`\`, `"`, newline).
+fn prom_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `GET /metrics` — Prometheus text exposition format (no auth, like other read endpoints).
+async fn metrics(State(st): State<AppState>) -> impl IntoResponse {
+    let summaries = st.store.summaries();
+    let mut out = String::new();
+
+    out.push_str("# HELP puls_hosts Total number of known hosts.\n");
+    out.push_str("# TYPE puls_hosts gauge\n");
+    out.push_str(&format!("puls_hosts {}\n", summaries.len()));
+
+    out.push_str("# HELP puls_host_online Whether the host is online (1) or offline (0).\n");
+    out.push_str("# TYPE puls_host_online gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_host_online{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.online as u8
+        ));
+    }
+
+    out.push_str("# HELP puls_cpu_percent CPU usage percentage.\n");
+    out.push_str("# TYPE puls_cpu_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_cpu_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.cpu
+        ));
+    }
+
+    out.push_str("# HELP puls_memory_percent Memory usage percentage.\n");
+    out.push_str("# TYPE puls_memory_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_memory_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.mem_pct
+        ));
+    }
+
+    out.push_str("# HELP puls_swap_percent Swap usage percentage.\n");
+    out.push_str("# TYPE puls_swap_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_swap_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.swap_pct
+        ));
+    }
+
+    out.push_str("# HELP puls_disk_percent Highest disk usage percentage.\n");
+    out.push_str("# TYPE puls_disk_percent gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_disk_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.disk_pct
+        ));
+    }
+
+    out.push_str("# HELP puls_temperature_celsius Hottest sensor temperature in Celsius.\n");
+    out.push_str("# TYPE puls_temperature_celsius gauge\n");
+    for h in &summaries {
+        if let Some(t) = h.temp {
+            out.push_str(&format!(
+                "puls_temperature_celsius{{host=\"{}\"}} {}\n",
+                prom_escape(&h.name),
+                t
+            ));
+        }
+    }
+
+    out.push_str("# HELP puls_active_alerts Number of active alerts for the host.\n");
+    out.push_str("# TYPE puls_active_alerts gauge\n");
+    for h in &summaries {
+        out.push_str(&format!(
+            "puls_active_alerts{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.alert_count
+        ));
+    }
+
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out)
 }
 
 /// True for loopback socket addresses such as `127.0.0.1:8787` or `[::1]:8787`.

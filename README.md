@@ -10,7 +10,8 @@ Monitor systemu w Rust: **interfejs terminalowy (TUI)** oraz **dashboard WWW** d
 > The server binds to `127.0.0.1` by default and refuses to listen elsewhere without a token. Everything is
 > configured with one TOML file. UI strings are English, docs are Polish. This is a portfolio piece rebuilt from an
 > old Python student project (see "Pochodzenie"). Tests: unit + an end-to-end test that runs a real server and the
-> real agent loop.
+> real agent loop. The server exposes Prometheus `/metrics`, supports CSV history export, and validates configuration
+> on load.
 
 ![Dashboard WWW, ciemny motyw, aktywny alert](docs/screenshots/web-dashboard-dark.png)
 
@@ -132,6 +133,9 @@ alertów), przełącznik motywu jasny/ciemny.
 Dla wielu maszyn uruchom agenta na każdej z nich, wskazując ten sam serwer i token. Zdalne agenty łączą się przez tunel SSH
 lub reverse proxy z TLS (patrz "Bezpieczeństwo").
 
+Gdy serwer jest niedostępny, agent stosuje wykładnicze opóźnienie między próbami (`interval × 2^błędy`, góra 60 s)
+i automatycznie wraca do normalnego tempa po pierwszym udanym wysłaniu.
+
 ### Docker (serwer)
 
 ```bash
@@ -176,6 +180,11 @@ severity = "warning"         # warning | critical
 
 Domyślne reguły: CPU > 90% przez 5 próbek, pamięć > 90% przez 3, dysk > 95% (krytyczny), temperatura > 85 °C przez 3 (krytyczny).
 
+Walidacja: po wczytaniu pliku konfiguracyjnego program sprawdza spójność wartości — `server.history_len ≥ 10`,
+`server.max_hosts ≥ 1`, `server.offline_after_secs ≥ 1`, `agent.interval_secs ≥ 1`, a w regułach alertów: niepusta
+nazwa, brak duplikatów, `for_samples ≥ 1` oraz próg metryk procentowych w zakresie 0–100. Przykład komunikatu błędu:
+`server.history_len: 5 < 10`. Program kończy się z błędem, zanim otworzy jakiekolwiek połączenie.
+
 ## API
 
 | Metoda i ścieżka | Opis |
@@ -184,7 +193,10 @@ Domyślne reguły: CPU > 90% przez 5 próbek, pamięć > 90% przez 3, dysk > 95%
 | `GET /api/hosts` | lista hostów z ostatnimi wartościami, stanem online i liczbą alertów |
 | `GET /api/hosts/{name}` | szczegóły: ostatni `Snapshot`, aktywne alerty |
 | `GET /api/hosts/{name}/history?limit=300&points=300` | historia (uśredniana do `points`) i statystyki min/średnia/max |
-| `GET /api/alerts`, `GET /api/rules` | aktywne alerty wszystkich hostów, reguły |
+| `GET /api/hosts/{name}/history.csv?limit=300` | eksport historii do CSV (`Content-Disposition: attachment`) |
+| `GET /api/alerts?severity=warning\|critical&host=<nazwa>` | aktywne alerty (opcjonalnie: `severity` – co najmniej ta ważność, `host` – tylko ten host) |
+| `GET /api/rules` | reguły alertów |
+| `GET /metrics` | metryki w formacie Prometheus (`text/plain; version=0.0.4`) |
 | `GET /healthz` | `ok` |
 
 Przykład: `curl -s localhost:8787/api/hosts | jq`.
@@ -210,8 +222,10 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Pokrycie: bufor kołowy, agregacja metryk (min/średnia/max, downsampling), reguły alertów (próg, trwałość, brak czujnika,
-parsowanie TOML), serializacja JSON, konfiguracja, sortowanie/filtr/dialog zabijania w TUI, renderowanie TUI
+Pokrycie: bufor kołowy, agregacja metryk (min/średnia/max, downsampling) wraz z testami właściwości (inwarianty
+niezależne od rozmiaru wejścia), reguły alertów (próg, trwałość, brak czujnika,
+parsowanie TOML), serializacja JSON, konfiguracja (walidacja zakresów i duplikatów), sortowanie/filtr/dialog zabijania
+w TUI, renderowanie TUI
 (`TestBackend`, małe i puste terminale), magazyn hostów z odtwarzaniem z SQLite, oraz test end-to-end
 (`crates/puls-server/tests/e2e.rs`): prawdziwy serwer na porcie efemerycznym i prawdziwa pętla agenta, sprawdzenie API,
 alertów, odrzucenia złego tokenu, złego JSON, zbyt dużego ciała i nagłówków bezpieczeństwa.
