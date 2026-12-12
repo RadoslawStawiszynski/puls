@@ -42,7 +42,7 @@ pub fn backoff_delay(failures: u32, interval: Duration) -> Duration {
     let cap = Duration::from_secs(60);
     let shift = failures.min(63);
     let multiplier: u64 = 1u64 << shift;
-    let total_nanos = interval.as_secs() * 1_000_000_000 + interval.subsec_nanos() as u64;
+    let total_nanos = u64::try_from(interval.as_nanos()).unwrap_or(u64::MAX);
     let result_nanos = total_nanos.saturating_mul(multiplier);
     Duration::from_nanos(result_nanos).min(cap).max(interval)
 }

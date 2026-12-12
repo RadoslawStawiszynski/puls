@@ -323,3 +323,36 @@ async fn demo_feed_serves_fictional_hosts_with_one_alert() {
     let detail = get(&format!("http://{addr}/api/hosts/web-01")).await;
     assert_eq!(detail["info"]["cpu_brand"], "Generic x86_64 CPU");
 }
+
+#[tokio::test]
+async fn metrics_report_real_swap_usage() {
+    let base = start(vec![]).await;
+    let mut col = puls_core::Collector::new(1).unwrap();
+    let info = col.host_info(Some("swap-host"));
+    let mut snapshot = col.sample();
+    snapshot.swap_total = 1000;
+    snapshot.swap_used = 250;
+    let payload = puls_core::IngestPayload {
+        host: info,
+        snapshot,
+    };
+    let r = reqwest::Client::new()
+        .post(format!("{base}/api/ingest"))
+        .bearer_auth(TOKEN)
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+
+    let body = reqwest::get(format!("{base}/metrics"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("puls_swap_percent{host=\"swap-host\"} 25"),
+        "swap gauge must come from the sample, got:\n{body}"
+    );
+}

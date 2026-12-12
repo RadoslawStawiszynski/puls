@@ -370,8 +370,9 @@ async fn metrics(State(st): State<AppState>) -> impl IntoResponse {
     out.push_str("# TYPE puls_swap_percent gauge\n");
     for h in &summaries {
         out.push_str(&format!(
-            "puls_swap_percent{{host=\"{}\"}} 0\n",
-            prom_escape(&h.name)
+            "puls_swap_percent{{host=\"{}\"}} {}\n",
+            prom_escape(&h.name),
+            h.swap_pct
         ));
     }
 

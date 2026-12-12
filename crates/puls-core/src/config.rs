@@ -180,7 +180,7 @@ impl Config {
             );
             if is_pct && (rule.threshold < 0.0 || rule.threshold > 100.0) {
                 return Err(ConfigError::Invalid(format!(
-                    "alerts[{}].threshold: {} poza zakresem 0..=100",
+                    "alerts[{}].threshold: {} outside 0..=100",
                     i, rule.threshold
                 )));
             }
